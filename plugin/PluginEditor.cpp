@@ -81,7 +81,6 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addToggle("layerChords", "Acordes");
     addToggle("layerBass", "Baixo");
     addToggle("layerDrums", "Bateria");
-    addToggle("preview", "Preview sonoro");
 
     fxButton_.onClick = [this] {
         bool on = fxButton_.getToggleState();
