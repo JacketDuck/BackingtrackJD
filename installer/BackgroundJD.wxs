@@ -7,11 +7,17 @@
     <Feature Id="Main" Title="Background JD VST3" Level="1">
       <ComponentRef Id="Vst3Component" />
     </Feature>
-    <StandardDirectory Id="CommonProgramFiles64Folder">
+    <StandardDirectory Id="CommonFiles64Folder">
       <Directory Id="VST3Folder" Name="VST3">
-        <Component Id="Vst3Component" Guid="7C4E2A10-0000-4000-8000-000000000002">
-          <File Source="build-plugin\BackgroundJDPlugin_artefacts\Release\VST3\Background JD.vst3\Contents\x86_64-win\Background JD.vst3" />
-        </Component>
+        <Directory Id="BundleFolder" Name="Background JD.vst3">
+          <Directory Id="ContentsFolder" Name="Contents">
+            <Directory Id="ArchFolder" Name="x86_64-win">
+              <Component Id="Vst3Component" Guid="7C4E2A10-0000-4000-8000-000000000002">
+                <File Source="build-plugin\BackgroundJDPlugin_artefacts\Release\VST3\Background JD.vst3\Contents\x86_64-win\Background JD.vst3" />
+              </Component>
+            </Directory>
+          </Directory>
+        </Directory>
       </Directory>
     </StandardDirectory>
   </Package>
