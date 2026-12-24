@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     CheckBox fxCheck;
     volatile boolean fxEnabled;
     volatile boolean hyperEnabled;
+    double ampHp, ampPre, ampPost;
     BladeSwitchView hyperSwitchRef;
 
     @Override protected void onCreate(Bundle saved) {
@@ -421,8 +422,12 @@ public class MainActivity extends Activity {
                                     // som criado do zero: corda fisica (Karplus-Strong)
                                     int len = Math.max(2, (int) (sampleRate / v.freq));
                                     v.string = new double[len];
-                                    for (int k = 0; k < len; k++)
-                                        v.string[k] = noise.nextFloat() * 2 - 1;
+                                    double prevN = 0;
+                                    for (int k = 0; k < len; k++) {
+                                        double wn = noise.nextFloat() * 2 - 1;
+                                        v.string[k] = 0.5 * (wn + prevN); // excitacao filtrada: sem chiado
+                                        prevN = wn;
+                                    }
                                     v.stringPos = 0;
                                 } else v.string = null;
                                 break;
@@ -472,14 +477,21 @@ public class MainActivity extends Activity {
                     int delayLen = (int) (sampleRate * 60.0 / current.params.bpm * 0.75);
                     double delayed = delayBuf[(fxPos[0] - delayLen + delayBuf.length) % delayBuf.length];
                     double verb = verbBuf[(fxPos[0] - 6615 + verbBuf.length) % verbBuf.length];
-                    double wet = sample + delayed * 0.32 + verb * 0.22;
-                    delayBuf[fxPos[0] % delayBuf.length] = sample + delayed * 0.38;
-                    verbBuf[fxPos[0] % verbBuf.length] = sample * 0.6 + verb * 0.55;
-                    fxPos[0]++;
+                    double dry = sample;
                     if (hyperEnabled && fxEnabled) {
-                        // distorcao BE NOT AFRAID sobre a corda fisica
-                        wet = Math.tanh(wet * 3.0) * 0.8;
+                        // amp de verdade sobre a corda: HP -> LP pre -> drive
+                        // assimetrico -> LP pos (corta o chiado, sobra o sustain)
+                        ampHp += 0.013 * (dry - ampHp);
+                        double x = dry - ampHp;
+                        ampPre += 0.45 * (x - ampPre);
+                        x = Math.tanh(ampPre * 7.0 + 0.15) - 0.149;
+                        ampPost += 0.55 * (x - ampPost);
+                        dry = ampPost * 0.95;
                     }
+                    double wet = dry + delayed * 0.32 + verb * 0.22;
+                    delayBuf[fxPos[0] % delayBuf.length] = dry + delayed * 0.38;
+                    verbBuf[fxPos[0] % verbBuf.length] = dry * 0.6 + verb * 0.55;
+                    fxPos[0]++;
                     sample = Math.tanh((wet + drumSample) * 1.15) * 0.92;
                     chunk[i] = (short) (sample * 32767);
                 }

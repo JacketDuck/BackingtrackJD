@@ -73,7 +73,7 @@ Parameters BackgroundJDProcessor::readParameters() const
     p.beatUnit = meters[m][1];
     p.complexity = get("complexity");
     p.bassBoost = get("bassBoost");
-    p.humanize = get("humanize") * 0.5;
+    p.humanize = get("humanize");
     p.bassOctave = (int)get("bassOctave") - 2;
     p.chordOctave = (int)get("chordOctave") - 2;
     p.melodyOctave = (int)get("melodyOctave") - 2;
@@ -231,6 +231,19 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                     v.freq = 440.0 * std::pow(2.0, (n.pitch - 69) / 12.0);
                     v.phase = 0.0;
                     v.env = n.velocity / 127.0;
+                    v.string.clear(); v.stringPos = 0;
+                    if (fx_.load() && n.channel != 9) {
+                        // som criado do zero: corda fisica (Karplus-Strong),
+                        // excitacao filtrada para nao virar chiado
+                        int len = juce::jmax(2, (int)(sampleRate_ / v.freq));
+                        v.string.resize((size_t)len);
+                        double prevN = 0;
+                        for (int k = 0; k < len; ++k) {
+                            double wn = noiseRng_.nextFloat() * 2.0 - 1.0;
+                            v.string[(size_t)k] = 0.5 * (wn + prevN);
+                            prevN = wn;
+                        }
+                    }
                     break;
                 }
             }
@@ -249,6 +262,14 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 } else {
                     sample += (noiseRng_.nextFloat() * 2.0f - 1.0f) * (float)v.env * 0.25f;
                 }
+            } else if (!v.string.empty()) {
+                size_t i0 = v.stringPos % v.string.size();
+                size_t i1 = (v.stringPos + 1) % v.string.size();
+                double cur = v.string[i0];
+                double damp = v.channel == 2 ? 0.998 : 0.996;
+                v.string[i0] = damp * 0.5 * (cur + v.string[i1]);
+                ++v.stringPos;
+                sample += (float)(cur * v.env * (v.channel == 2 ? 0.65 : 0.5));
             } else if (v.channel == 2) {
                 // 808: fundamental + harmonico audivel em alto-falante pequeno
                 v.phase += 2.0 * juce::MathConstants<double>::pi * v.freq / sampleRate_;
@@ -261,17 +282,23 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             }
         }
         float out = sample;
+        if (fx_.load() && hyper_.load()) {
+            // amp sobre a corda: HP -> LP pre -> drive assimetrico -> LP pos
+            ampHp_ += 0.013 * (out - ampHp_);
+            double x = out - ampHp_;
+            ampPre_ += 0.45 * (x - ampPre_);
+            x = std::tanh(ampPre_ * 7.0 + 0.15) - 0.149;
+            ampPost_ += 0.55 * (x - ampPost_);
+            out = (float)(ampPost_ * 0.95);
+        }
         if (fx_.load() && !delayBuffer_.empty()) {
             const size_t delaySamples = (size_t)juce::jlimit(1.0, (double)delayBuffer_.size() - 1,
                 sampleRate_ * 60.0 / bpm * 0.75);  // colcheia pontuada
             size_t readPos = (delayWrite_ + delayBuffer_.size() - delaySamples) % delayBuffer_.size();
             float delayed = delayBuffer_[readPos];
-            float fb = hyper_.load() ? 0.55f : 0.35f;
-            delayBuffer_[delayWrite_] = out + delayed * fb;
+            delayBuffer_[delayWrite_] = out + delayed * 0.35f;
             delayWrite_ = (delayWrite_ + 1) % delayBuffer_.size();
-            out += delayed * (hyper_.load() ? 0.5f : 0.3f);
-            if (hyper_.load())
-                out = std::tanh(out * 1.8f) * 0.8f;
+            out += delayed * 0.3f;
         }
         left[i] = right[i] = juce::jlimit(-0.95f, 0.95f, out);
     }

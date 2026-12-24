@@ -81,9 +81,11 @@ private:
     bool wasPlaying_ = false;
 
     // Preview simples: vozes senoidais com envelope (guitarra/808) e ruido (bateria)
-    struct Voice { int pitch = -1; int channel = 0; double phase = 0, env = 0, freq = 440; };
+    struct Voice { int pitch = -1; int channel = 0; double phase = 0, env = 0, freq = 440;
+                   std::vector<double> string; size_t stringPos = 0; };
     std::vector<Voice> voices_;
     juce::Random noiseRng_;
+    double ampHp_ = 0, ampPre_ = 0, ampPost_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BackgroundJDProcessor)
 };
