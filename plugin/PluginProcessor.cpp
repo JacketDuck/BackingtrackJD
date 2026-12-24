@@ -24,11 +24,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::creat
     auto addChoice = [&](const char* id, const char* name, juce::StringArray choices, int def) {
         params.push_back(std::make_unique<juce::AudioParameterChoice>(id, name, choices, def));
     };
-    addChoice("mode", "Modo", {"Backing (so a base)", "Full (com guitarra)"}, 0);
+    addChoice("mode", "Modo", {juce::String::fromUTF8("Backing (s\xc3\xb3 a base)"), "Full (com guitarra)"}, 0);
     addChoice("drums", "Bateria", {"Trap", "Rock", "MathRock"}, 0);
     addChoice("bass", "Baixo", {"808 trap", "Sustentado", "Groove"}, 0);
     addChoice("chords", "Acordes", {"Arpejo", "Sustentado", "Stabs"}, 0);
-    addChoice("melody", "Melodia", {"Espacada", "Tapping", "Desligada"}, 0);
+    addChoice("melody", "Melodia", {juce::String::fromUTF8("Espa\xc3\xa7ada"), "Tapping", "Desligada"}, 0);
     addChoice("root", "Tom", noteNames(), 4);            // Mi
     addChoice("scale", "Escala", scaleNames(), 1);       // menor natural
     addChoice("meter", "Compasso", {"4/4", "7/8", "5/4", "6/8", "3/4"}, 0);
@@ -37,7 +37,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::creat
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "bassBoost", "Bass boost", 0.0f, 1.0f, 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "humanize", "Humanizacao", 0.0f, 1.0f, 0.15f));
+        "humanize", juce::String::fromUTF8("Humaniza\xc3\xa7\xc3\xa3o"), 0.0f, 1.0f, 0.15f));
     addChoice("bassOctave", "Oitava do baixo", {"-2", "-1", "0", "+1"}, 1);
     addChoice("chordOctave", "Oitava dos acordes", {"-2", "-1", "0", "+1"}, 1);
     addChoice("melodyOctave", "Oitava da melodia", {"-2", "-1", "0", "+1"}, 1);

@@ -50,7 +50,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addCombo("melodyOctave", "Oitava melodia");
     addSlider("complexity", "Complexidade");
     addSlider("bassBoost", "Bass boost");
-    addSlider("humanize", "Humanizacao");
+    addSlider("humanize", juce::String::fromUTF8("Humaniza\xc3\xa7\xc3\xa3o"));
 
     addToggle("layerMelody", "Melodia");
     addToggle("layerChords", "Acordes");
@@ -146,18 +146,31 @@ void BackgroundJDEditor::resized()
     for (auto& t : toggles_)
         t->button.setBounds(toggles.removeFromLeft(150).reduced(3));
 
-    auto grid = area.removeFromTop(330);
+    // combos em grade compacta
+    std::vector<Control*> combos, knobs;
+    for (auto& c : controls_)
+        (c->combo ? combos : knobs).push_back(c.get());
     const int cols = 3;
-    const int rows = (int)((controls_.size() + cols - 1) / cols);
+    const int rows = (int)((combos.size() + cols - 1) / cols);
+    auto grid = area.removeFromTop(rows * 56);
     const int cellW = grid.getWidth() / cols;
-    const int cellH = grid.getHeight() / juce::jmax(1, rows);
-    for (size_t i = 0; i < controls_.size(); ++i) {
+    for (size_t i = 0; i < combos.size(); ++i) {
         int col = (int)i % cols, row = (int)i / cols;
-        juce::Rectangle<int> cell(grid.getX() + col * cellW, grid.getY() + row * cellH, cellW, cellH);
-        cell.reduce(6, 4);
-        controls_[i]->label.setBounds(cell.removeFromTop(16));
-        if (controls_[i]->combo) controls_[i]->combo->setBounds(cell.removeFromTop(26));
-        if (controls_[i]->slider) controls_[i]->slider->setBounds(cell.removeFromTop(26));
+        juce::Rectangle<int> cell(grid.getX() + col * cellW, grid.getY() + row * 56, cellW, 56);
+        cell.reduce(6, 3);
+        combos[i]->label.setBounds(cell.removeFromTop(16));
+        combos[i]->combo->setBounds(cell.removeFromTop(30));
+    }
+
+    // knobs grandes numa fileira propria
+    auto knobRow = area.removeFromTop(130);
+    const int knobW = knobRow.getWidth() / juce::jmax(1, (int)knobs.size());
+    for (size_t i = 0; i < knobs.size(); ++i) {
+        juce::Rectangle<int> cell(knobRow.getX() + (int)i * knobW, knobRow.getY(), knobW, 130);
+        cell.reduce(6, 3);
+        knobs[i]->label.setBounds(cell.removeFromTop(16));
+        knobs[i]->label.setJustificationType(juce::Justification::centred);
+        knobs[i]->slider->setBounds(cell);
     }
 
     statusLabel_.setBounds(area.removeFromTop(20));
