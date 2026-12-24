@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Background JD" Manufacturer="Background JD" Version="0.1.0"
-           UpgradeCode="7C4E2A10-0000-4000-8000-000000000001" Scope="perMachine">
+  <Package Name="Background JD" Manufacturer="Background JD" Version="0.2.0"
+           UpgradeCode="7C4E2A10-0000-4000-8000-000000000001" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="Versao mais nova ja instalada." />
     <MediaTemplate EmbedCab="yes" />
     <Feature Id="Main" Title="Background JD VST3" Level="1">
       <ComponentRef Id="Vst3Component" />
     </Feature>
-    <StandardDirectory Id="CommonFiles64Folder">
-      <Directory Id="VST3Folder" Name="VST3">
+    <!-- Pasta VST3 por usuario (padrao VST3, escaneada pelas DAWs):
+         nao depende da arquitetura do pacote MSI nem pede admin. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="CommonFolder" Name="Common">
+          <Directory Id="VST3Folder" Name="VST3">
         <Directory Id="BundleFolder" Name="Background JD.vst3">
           <Directory Id="ContentsFolder" Name="Contents">
             <Directory Id="ArchFolder" Name="x86_64-win">
@@ -16,6 +20,8 @@
                 <File Source="build-plugin\BackgroundJDPlugin_artefacts\Release\VST3\Background JD.vst3\Contents\x86_64-win\Background JD.vst3" />
               </Component>
             </Directory>
+          </Directory>
+        </Directory>
           </Directory>
         </Directory>
       </Directory>
