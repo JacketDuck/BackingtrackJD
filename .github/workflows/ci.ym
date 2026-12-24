@@ -1,0 +1,43 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  core:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+  windows-vst3:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (JUCE via FetchContent)
+        run: cmake -B build-plugin -DCMAKE_BUILD_TYPE=Release -DBJD_BUILD_PLUGIN=ON
+      - name: Build VST3 + Standalone
+        run: cmake --build build-plugin --config Release --target BackgroundJDPlugin_VST3 BackgroundJDPlugin_Standalone
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: BackgroundJD-VST3-Windows
+          path: build-plugin/BackgroundJDPlugin_artefacts/Release/VST3/**
+      - name: Upload Standalone
+        uses: actions/upload-artifact@v4
+        with:
+          name: BackgroundJD-Standalone-Windows
+          path: build-plugin/BackgroundJDPlugin_artefacts/Release/Standalone/**
+      - name: Build MSI installer
+        run: |
+          dotnet tool install --global wix
+          wix build installer/BackgroundJD.wxs -o BackgroundJD-Setup.msi
+      - name: Upload MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: BackgroundJD-Setup-MSI
+          path: BackgroundJD-Setup.msi
