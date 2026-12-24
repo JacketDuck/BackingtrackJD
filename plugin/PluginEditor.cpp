@@ -56,9 +56,9 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addCombo("root", "Tom");
     addCombo("scale", "Escala");
     addCombo("meter", "Compasso");
-    addCombo("bassOctave", "Oitava baixo");
-    addCombo("chordOctave", "Oitava acordes");
-    addCombo("melodyOctave", "Oitava melodia");
+    addSlider("bassOctave", "OIT. BAIXO");
+    addSlider("chordOctave", "OIT. ACORDES");
+    addSlider("melodyOctave", "OIT. MELODIA");
     addSlider("bpm", "BPM");
     addSlider("complexity", "Complexidade");
     addSlider("bassBoost", "Bass boost");
@@ -71,9 +71,9 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addToggle("preview", "Preview sonoro");
 
     fxButton_.onClick = [this] { processor_.setFx(fxButton_.getToggleState()); };
-    hyperButton_.onClick = [this] { processor_.setHyper(hyperButton_.getToggleState()); };
+    hyperSwitch_.onChange = [this] (bool on) { processor_.setHyper(on); };
     addAndMakeVisible(fxButton_);
-    addAndMakeVisible(hyperButton_);
+    addAndMakeVisible(hyperSwitch_);
 
     refreshSeed();
 
@@ -153,7 +153,7 @@ void BackgroundJDEditor::resized()
     lockSeedButton_.setBounds(buttons.removeFromLeft(120).reduced(3));
     exportMidiButton_.setBounds(buttons.removeFromLeft(140).reduced(3));
     fxButton_.setBounds(buttons.removeFromLeft(80).reduced(3));
-    hyperButton_.setBounds(buttons.removeFromLeft(100).reduced(3));
+    hyperSwitch_.setBounds(buttons.removeFromLeft(90).reduced(3));
 
     pianoRoll_.setBounds(area.removeFromTop(150).reduced(0, 4));
     auto toggles = area.removeFromTop(30);

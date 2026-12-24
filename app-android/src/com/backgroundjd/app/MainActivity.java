@@ -189,7 +189,8 @@ public class MainActivity extends Activity {
                 hyper.setListener(on -> hyperEnabled = on);
                 layers.addView(hyper);
             }
-            layers.addView(cb);
+            layers.addView(cb, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
 
         LinearLayout r1 = row(root);
