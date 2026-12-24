@@ -34,7 +34,7 @@ jobs:
           path: build-plugin/BackgroundJDPlugin_artefacts/Release/Standalone/**
       - name: Build MSI installer
         run: |
-          dotnet tool install --global wix
+          dotnet tool install --global wix --version 5.0.2
           wix build installer/BackgroundJD.wxs -o BackgroundJD-Setup.msi
       - name: Upload MSI
         uses: actions/upload-artifact@v4
