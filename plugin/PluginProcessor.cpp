@@ -333,8 +333,7 @@ juce::String BackgroundJDProcessor::exportWavToFile(const juce::File& file)
     file.deleteFile();
     if (auto stream = std::unique_ptr<juce::FileOutputStream>(file.createOutputStream())) {
         juce::WavAudioFormat wav;
-        if (auto writer = std::unique_ptr<juce::AudioFormatWriter>(
-                wav.createWriterFor(stream.get(), sr, 1, 16, {}, 0))) {
+        if (auto writer = wav.createWriterFor(stream.get(), sr, 1, 16, {}, 0)) {
             stream.release();
             writer->writeFromAudioSampleBuffer(buffer, 0, total);
             return "WAV exportado: " + file.getFullPathName();
