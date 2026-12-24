@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
     CheckBox fxCheck;
     volatile boolean fxEnabled;
     volatile boolean hyperEnabled;
-    double ampHp, ampPre, ampPost;
+    double ampHp, ampPre, ampPost, ampCab, ampPres;
     BladeSwitchView hyperSwitchRef;
 
     @Override protected void onCreate(Bundle saved) {
@@ -484,9 +484,12 @@ public class MainActivity extends Activity {
                         ampHp += 0.013 * (dry - ampHp);
                         double x = dry - ampHp;
                         ampPre += 0.45 * (x - ampPre);
-                        x = Math.tanh(ampPre * 7.0 + 0.15) - 0.149;
-                        ampPost += 0.55 * (x - ampPost);
-                        dry = ampPost * 0.95;
+                        x = Math.tanh(ampPre * 14.0);   // estagio 1: preamp
+                        x = Math.tanh(x * 2.2);          // estagio 2: power amp
+                        ampPost += 0.35 * (x - ampPost); // caixa (cab)
+                        ampCab += 0.5 * (ampPost - ampCab);
+                        dry = (ampCab + 0.3 * (ampCab - ampPres)) * 0.95;
+                        ampPres += 0.08 * (ampCab - ampPres);
                     }
                     double wet = dry + delayed * 0.32 + verb * 0.22;
                     delayBuf[fxPos[0] % delayBuf.length] = dry + delayed * 0.38;

@@ -287,9 +287,12 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             ampHp_ += 0.013 * (out - ampHp_);
             double x = out - ampHp_;
             ampPre_ += 0.45 * (x - ampPre_);
-            x = std::tanh(ampPre_ * 7.0 + 0.15) - 0.149;
-            ampPost_ += 0.55 * (x - ampPost_);
-            out = (float)(ampPost_ * 0.95);
+            x = std::tanh(ampPre_ * 14.0);   // estagio 1: preamp
+            x = std::tanh(x * 2.2);          // estagio 2: power amp
+            ampPost_ += 0.35 * (x - ampPost_); // caixa (cab)
+            ampCab_ += 0.5 * (ampPost_ - ampCab_);
+            out = (float)((ampCab_ + 0.3 * (ampCab_ - ampPres_)) * 0.95);
+            ampPres_ += 0.08 * (ampCab_ - ampPres_);
         }
         if (fx_.load() && !delayBuffer_.empty()) {
             const size_t delaySamples = (size_t)juce::jlimit(1.0, (double)delayBuffer_.size() - 1,

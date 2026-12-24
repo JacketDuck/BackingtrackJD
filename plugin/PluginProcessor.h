@@ -85,7 +85,7 @@ private:
                    std::vector<double> string; size_t stringPos = 0; };
     std::vector<Voice> voices_;
     juce::Random noiseRng_;
-    double ampHp_ = 0, ampPre_ = 0, ampPost_ = 0;
+    double ampHp_ = 0, ampPre_ = 0, ampPost_ = 0, ampCab_ = 0, ampPres_ = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BackgroundJDProcessor)
 };
