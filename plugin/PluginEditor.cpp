@@ -15,6 +15,17 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     statusLabel_.setFont(juce::FontOptions().withHeight(12.0f));
     addAndMakeVisible(statusLabel_);
 
+    playButton_.setName("primary");
+    playButton_.onClick = [this] {
+        bool on = !processor_.internalPlaying();
+        processor_.setInternalPlaying(on);
+        playButton_.setButtonText(on ? juce::String::fromUTF8("\xe2\x8f\xb8 Parar")
+                                     : juce::String::fromUTF8("\xe2\x96\xb6 Preview"));
+    };
+    addAndMakeVisible(playButton_);
+    addAndMakeVisible(pianoRoll_);
+    startTimerHz(30);
+
     generateButton_.setName("primary");
     generateButton_.onClick = [this] { processor_.generateNew(); refreshSeed(); };
     applyButton_.onClick = [this] { processor_.regenerateSameSeed(); refreshSeed(); };
@@ -48,6 +59,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addCombo("bassOctave", "Oitava baixo");
     addCombo("chordOctave", "Oitava acordes");
     addCombo("melodyOctave", "Oitava melodia");
+    addSlider("bpm", "BPM");
     addSlider("complexity", "Complexidade");
     addSlider("bassBoost", "Bass boost");
     addSlider("humanize", juce::String::fromUTF8("Humaniza\xc3\xa7\xc3\xa3o"));
@@ -135,13 +147,15 @@ void BackgroundJDEditor::resized()
     seedLabel_.setBounds(area.removeFromTop(18));
 
     auto buttons = area.removeFromTop(38);
-    generateButton_.setBounds(buttons.removeFromLeft(170).reduced(3));
+    playButton_.setBounds(buttons.removeFromLeft(120).reduced(3));
+    generateButton_.setBounds(buttons.removeFromLeft(160).reduced(3));
     applyButton_.setBounds(buttons.removeFromLeft(190).reduced(3));
     lockSeedButton_.setBounds(buttons.removeFromLeft(120).reduced(3));
     exportMidiButton_.setBounds(buttons.removeFromLeft(140).reduced(3));
     fxButton_.setBounds(buttons.removeFromLeft(80).reduced(3));
     hyperButton_.setBounds(buttons.removeFromLeft(100).reduced(3));
 
+    pianoRoll_.setBounds(area.removeFromTop(150).reduced(0, 4));
     auto toggles = area.removeFromTop(30);
     for (auto& t : toggles_)
         t->button.setBounds(toggles.removeFromLeft(150).reduced(3));
@@ -174,5 +188,68 @@ void BackgroundJDEditor::resized()
     }
 
     statusLabel_.setBounds(area.removeFromTop(20));
-    (void) area;  // piano roll entra aqui
+    (void) area;
+}
+
+
+void PianoRoll::paint(juce::Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat();
+    g.setColour(bjd::panel);
+    g.fillRoundedRectangle(bounds, 10.0f);
+    g.setColour(bjd::panelEdge);
+    g.drawRoundedRectangle(bounds.reduced(0.5f), 10.0f, 1.0f);
+
+    auto loop = processor_.currentLoop();
+    if (loop.totalTicks <= 0) return;
+    int minPitch = 127, maxPitch = 0;
+    for (auto& track : loop.tracks)
+        for (auto& n : track.notes)
+            if (n.channel != 9) {
+                minPitch = juce::jmin(minPitch, n.pitch);
+                maxPitch = juce::jmax(maxPitch, n.pitch);
+            }
+    if (maxPitch <= minPitch) { minPitch = 36; maxPitch = 72; }
+    minPitch -= 2; maxPitch += 2;
+
+    const juce::Colour layerColours[4] = { bjd::accent2, bjd::accent,
+                                           juce::Colour(0xfff59e0b), juce::Colour(0xff64748b) };
+    // linhas de compasso
+    const int barTicks = loop.totalTicks / juce::jmax(1, loop.params.bars);
+    g.setColour(bjd::panelEdge.withAlpha(0.6f));
+    for (int b = 1; b < loop.params.bars; ++b) {
+        float x = bounds.getX() + bounds.getWidth() * (float)(b * barTicks) / (float)loop.totalTicks;
+        g.drawVerticalLine((int)x, bounds.getY() + 4, bounds.getBottom() - 4);
+    }
+    for (auto& track : loop.tracks) {
+        g.setColour(layerColours[(int)track.layer]);
+        for (auto& n : track.notes) {
+            float x = bounds.getX() + bounds.getWidth() * (float)n.startTick / (float)loop.totalTicks;
+            float w = juce::jmax(3.0f, bounds.getWidth() * (float)n.durationTicks / (float)loop.totalTicks);
+            float y;
+            if (n.channel == 9)
+                y = bounds.getBottom() - 8.0f - (float)((n.pitch % 12) * 2);
+            else
+                y = bounds.getY() + 6.0f + (bounds.getHeight() - 14.0f)
+                    * (float)(maxPitch - n.pitch) / (float)(maxPitch - minPitch);
+            g.fillRoundedRectangle(x, y - 2.5f, w, 5.0f, 2.0f);
+        }
+    }
+    // playhead
+    float px = bounds.getX() + bounds.getWidth() * (float)processor_.playheadFraction();
+    g.setColour(juce::Colours::white.withAlpha(0.85f));
+    g.drawVerticalLine((int)px, bounds.getY() + 2, bounds.getBottom() - 2);
+    g.setColour(bjd::muted);
+    g.setFont(juce::FontOptions().withHeight(11.0f));
+    g.drawText(juce::String::fromUTF8("arraste daqui pra DAW pra soltar o MIDI"),
+               getLocalBounds().reduced(8, 4), juce::Justification::bottomRight);
+}
+
+void PianoRoll::mouseDrag(const juce::MouseEvent& e)
+{
+    if (dragging_ || e.getDistanceFromDragStart() < 8) return;
+    dragging_ = true;
+    auto file = processor_.writeTempMidiFile();
+    juce::DragAndDropContainer::performExternalDragDropOfFiles(
+        { file.getFullPathName() }, false, this);
 }

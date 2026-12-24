@@ -16,6 +16,9 @@ BackgroundJDProcessor::BackgroundJDProcessor()
     std::random_device rd;
     seed_.store((std::uint64_t(rd()) << 32) ^ rd());
     rebuildLoop();
+    for (auto* param : getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(param))
+            apvts.addParameterListener(ranged->getParameterID(), this);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::createLayout()
@@ -32,6 +35,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::creat
     addChoice("root", "Tom", noteNames(), 4);            // Mi
     addChoice("scale", "Escala", scaleNames(), 1);       // menor natural
     addChoice("meter", "Compasso", {"4/4", "7/8", "5/4", "6/8", "3/4"}, 0);
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "bpm", "BPM", 80.0f, 200.0f, 152.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "complexity", "Complexidade", 0.0f, 1.0f, 0.35f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -75,7 +80,7 @@ Parameters BackgroundJDProcessor::readParameters() const
     p.layers[1] = get("layerChords") > 0.5f;
     p.layers[2] = get("layerBass") > 0.5f;
     p.layers[3] = get("layerDrums") > 0.5f;
-    p.bpm = 152.0;
+    p.bpm = (int)get("bpm");
     return p;
 }
 
@@ -132,6 +137,17 @@ void BackgroundJDProcessor::prepareToPlay(double sampleRate, int)
     sampleRate_ = sampleRate;
     voices_.assign(64, Voice{});
     loopPositionTicks_ = 0.0;
+    delayBuffer_.assign((size_t)(sampleRate * 2.0), 0.0f);
+    delayWrite_ = 0;
+}
+
+juce::File BackgroundJDProcessor::writeTempMidiFile()
+{
+    auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                    .getChildFile("BackgroundJD-" + juce::String((juce::int64)seed()) + ".mid");
+    auto bytes = midiBytes(currentLoop());
+    file.replaceWithData(bytes.data(), bytes.size());
+    return file;
 }
 
 void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -150,7 +166,10 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             playing = pos->getIsPlaying();
         }
     }
-    if (!playing) { wasPlaying_ = false; return; }
+    const bool internal = internalPlaying_.load();
+    if (!playing && !internal) { wasPlaying_ = false; playheadFraction_.store(0.0); return; }
+    if (!playing)
+        bpm = apvts.getRawParameterValue("bpm")->load();
 
     Loop loop;
     Parameters params;
@@ -164,13 +183,14 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     const double ticksPerSample = (bpm / 60.0) * kPpq / sampleRate_;
 
     double startTick;
-    if (ppqPosition >= 0.0) {
+    if (playing && ppqPosition >= 0.0) {
         startTick = std::fmod(ppqPosition * kPpq, (double)loopTicks);
         if (startTick < 0) startTick += loopTicks;
     } else {
         startTick = loopPositionTicks_;
     }
     loopPositionTicks_ = std::fmod(startTick + ticksPerSample * numSamples, (double)loopTicks);
+    playheadFraction_.store(loopTicks > 0 ? startTick / (double)loopTicks : 0.0);
 
     const bool preview = apvts.getRawParameterValue("preview")->load() > 0.5f;
     auto* left = buffer.getWritePointer(0);
@@ -239,7 +259,20 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                                    + 0.12 * std::sin(3.0 * v.phase)) * v.env * 0.22);
             }
         }
-        left[i] = right[i] = juce::jlimit(-0.95f, 0.95f, sample);
+        float out = sample;
+        if (fx_.load() && !delayBuffer_.empty()) {
+            const size_t delaySamples = (size_t)juce::jlimit(1.0, (double)delayBuffer_.size() - 1,
+                sampleRate_ * 60.0 / bpm * 0.75);  // colcheia pontuada
+            size_t readPos = (delayWrite_ + delayBuffer_.size() - delaySamples) % delayBuffer_.size();
+            float delayed = delayBuffer_[readPos];
+            float fb = hyper_.load() ? 0.55f : 0.35f;
+            delayBuffer_[delayWrite_] = out + delayed * fb;
+            delayWrite_ = (delayWrite_ + 1) % delayBuffer_.size();
+            out += delayed * (hyper_.load() ? 0.5f : 0.3f);
+            if (hyper_.load())
+                out = std::tanh(out * 1.8f) * 0.8f;
+        }
+        left[i] = right[i] = juce::jlimit(-0.95f, 0.95f, out);
     }
 }
 

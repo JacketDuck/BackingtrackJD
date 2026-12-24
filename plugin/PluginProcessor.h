@@ -9,7 +9,8 @@
 // Background JD — casca VST3 (Fase 1).
 // Toda a regra musical mora no nucleo (core/); aqui so transporte,
 // preview simples, saida MIDI e estado.
-class BackgroundJDProcessor : public juce::AudioProcessor
+class BackgroundJDProcessor : public juce::AudioProcessor,
+                              private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     BackgroundJDProcessor();
@@ -49,6 +50,10 @@ public:
     juce::String exportMidiToFile(const juce::File& file);
     void setFx(bool on) { fx_.store(on); }
     void setHyper(bool on) { hyper_.store(on); }
+    void setInternalPlaying(bool on) { internalPlaying_.store(on); }
+    bool internalPlaying() const { return internalPlaying_.load(); }
+    double playheadFraction() const { return playheadFraction_.load(); }
+    juce::File writeTempMidiFile();
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -61,6 +66,11 @@ private:
     std::atomic<bool> seedLocked_{false};
     std::atomic<bool> fx_{false};
     std::atomic<bool> hyper_{false};
+    std::atomic<bool> internalPlaying_{false};
+    std::atomic<double> playheadFraction_{0.0};
+    void parameterChanged(const juce::String&, float) override { rebuildLoop(); }
+    std::vector<float> delayBuffer_;
+    size_t delayWrite_ = 0;
     mutable std::mutex loopMutex_;
     backgroundjd::Loop loop_;
     backgroundjd::Parameters lastParams_;
