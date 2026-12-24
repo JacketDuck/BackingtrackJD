@@ -1,0 +1,275 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <cmath>
+
+using namespace backgroundjd;
+
+namespace {
+juce::StringArray scaleNames() { return {"Maior","Menor natural","Menor harmonica","Dorico","Frigio","Lidio","Mixolidio"}; }
+juce::StringArray noteNames() { return {"Do","Do#","Re","Re#","Mi","Fa","Fa#","Sol","Sol#","La","La#","Si"}; }
+}
+
+BackgroundJDProcessor::BackgroundJDProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts(*this, nullptr, "PARAMS", createLayout())
+{
+    std::random_device rd;
+    seed_.store((std::uint64_t(rd()) << 32) ^ rd());
+    rebuildLoop();
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::createLayout()
+{
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    auto addChoice = [&](const char* id, const char* name, juce::StringArray choices, int def) {
+        params.push_back(std::make_unique<juce::AudioParameterChoice>(id, name, choices, def));
+    };
+    addChoice("mode", "Modo", {"Backing (so a base)", "Full (com guitarra)"}, 0);
+    addChoice("drums", "Bateria", {"Trap", "Rock", "MathRock"}, 0);
+    addChoice("bass", "Baixo", {"808 trap", "Sustentado", "Groove"}, 0);
+    addChoice("chords", "Acordes", {"Arpejo", "Sustentado", "Stabs"}, 0);
+    addChoice("melody", "Melodia", {"Espacada", "Tapping", "Desligada"}, 0);
+    addChoice("root", "Tom", noteNames(), 4);            // Mi
+    addChoice("scale", "Escala", scaleNames(), 1);       // menor natural
+    addChoice("meter", "Compasso", {"4/4", "7/8", "5/4", "6/8", "3/4"}, 0);
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "complexity", "Complexidade", 0.0f, 1.0f, 0.35f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "bassBoost", "Bass boost", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "humanize", "Humanizacao", 0.0f, 1.0f, 0.15f));
+    addChoice("bassOctave", "Oitava do baixo", {"-2", "-1", "0", "+1"}, 1);
+    addChoice("chordOctave", "Oitava dos acordes", {"-2", "-1", "0", "+1"}, 1);
+    addChoice("melodyOctave", "Oitava da melodia", {"-2", "-1", "0", "+1"}, 1);
+    params.push_back(std::make_unique<juce::AudioParameterBool>("layerMelody", "Camada melodia", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("layerChords", "Camada acordes", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("layerBass", "Camada baixo", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("layerDrums", "Camada bateria", true));
+    params.push_back(std::make_unique<juce::AudioParameterBool>("preview", "Preview sonoro", true));
+    return {params.begin(), params.end()};
+}
+
+Parameters BackgroundJDProcessor::readParameters() const
+{
+    Parameters p;
+    auto get = [&](const char* id) { return apvts.getRawParameterValue(id)->load(); };
+    p.seed = seed_.load();
+    p.mode = get("mode") > 0.5f ? Mode::Full : Mode::Backing;
+    p.drumStyle = (DrumStyle)(int)get("drums");
+    p.bassStyle = (BassStyle)(int)get("bass");
+    p.chordStyle = (ChordStyle)(int)get("chords");
+    p.melodyStyle = (MelodyStyle)(int)get("melody");
+    p.rootNote = (int)get("root");
+    p.scale = (Scale)(int)get("scale");
+    static const int meters[5][2] = {{4,4},{7,8},{5,4},{6,8},{3,4}};
+    int m = (int)get("meter");
+    p.beatsPerBar = meters[m][0];
+    p.beatUnit = meters[m][1];
+    p.complexity = get("complexity");
+    p.bassBoost = get("bassBoost");
+    p.humanize = get("humanize") * 0.5;
+    p.bassOctave = (int)get("bassOctave") - 2;
+    p.chordOctave = (int)get("chordOctave") - 2;
+    p.melodyOctave = (int)get("melodyOctave") - 2;
+    p.layers[0] = get("layerMelody") > 0.5f;
+    p.layers[1] = get("layerChords") > 0.5f;
+    p.layers[2] = get("layerBass") > 0.5f;
+    p.layers[3] = get("layerDrums") > 0.5f;
+    p.bpm = 152.0;
+    return p;
+}
+
+void BackgroundJDProcessor::rebuildLoop()
+{
+    auto p = readParameters();
+    auto loop = generate(p);
+    std::lock_guard<std::mutex> lock(loopMutex_);
+    loop_ = std::move(loop);
+    lastParams_ = p;
+}
+
+void BackgroundJDProcessor::generateNew()
+{
+    if (!seedLocked_.load()) {
+        std::random_device rd;
+        seed_.store((std::uint64_t(rd()) << 32) ^ rd());
+    }
+    rebuildLoop();
+}
+
+void BackgroundJDProcessor::regenerateSameSeed() { rebuildLoop(); }
+
+Loop BackgroundJDProcessor::currentLoop() const
+{
+    std::lock_guard<std::mutex> lock(loopMutex_);
+    return loop_;
+}
+
+Parameters BackgroundJDProcessor::currentParameters() const
+{
+    std::lock_guard<std::mutex> lock(loopMutex_);
+    return lastParams_;
+}
+
+juce::String BackgroundJDProcessor::exportMidiToFile(const juce::File& file)
+{
+    auto loop = currentLoop();
+    auto bytes = midiBytes(loop);
+    if (file.replaceWithData(bytes.data(), bytes.size()))
+        return "MIDI exportado: " + file.getFullPathName();
+    return "Falha ao exportar MIDI.";
+}
+
+
+bool BackgroundJDProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
+{
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo()
+        || layouts.getMainOutputChannelSet() == juce::AudioChannelSet::mono();
+}
+
+void BackgroundJDProcessor::prepareToPlay(double sampleRate, int)
+{
+    sampleRate_ = sampleRate;
+    voices_.assign(64, Voice{});
+    loopPositionTicks_ = 0.0;
+}
+
+void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    buffer.clear();
+    const int numSamples = buffer.getNumSamples();
+
+    double bpm = 152.0;
+    double ppqPosition = -1.0;
+    bool playing = false;
+    if (auto* ph = getPlayHead()) {
+        if (auto pos = ph->getPosition()) {
+            if (pos->getBpm()) bpm = *pos->getBpm();
+            if (pos->getPpqPosition()) ppqPosition = *pos->getPpqPosition();
+            playing = pos->getIsPlaying();
+        }
+    }
+    if (!playing) { wasPlaying_ = false; return; }
+
+    Loop loop;
+    Parameters params;
+    {
+        std::lock_guard<std::mutex> lock(loopMutex_);
+        loop = loop_;
+        params = lastParams_;
+    }
+    const int barTicks = kPpq * 4 * params.beatsPerBar / params.beatUnit;
+    const int loopTicks = barTicks * params.bars;
+    const double ticksPerSample = (bpm / 60.0) * kPpq / sampleRate_;
+
+    double startTick;
+    if (ppqPosition >= 0.0) {
+        startTick = std::fmod(ppqPosition * kPpq, (double)loopTicks);
+        if (startTick < 0) startTick += loopTicks;
+    } else {
+        startTick = loopPositionTicks_;
+    }
+    loopPositionTicks_ = std::fmod(startTick + ticksPerSample * numSamples, (double)loopTicks);
+
+    const bool preview = apvts.getRawParameterValue("preview")->load() > 0.5f;
+    auto* left = buffer.getWritePointer(0);
+    auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : left;
+
+    // Agenda notas que comecam neste bloco (com volta do loop)
+    struct Hit { int sample; const Note* note; };
+    std::vector<Hit> hits;
+    double endTick = startTick + ticksPerSample * numSamples;
+    for (auto& track : loop.tracks) {
+        for (auto& n : track.notes) {
+            for (double base : {0.0, (double)loopTicks}) {
+                double t = n.startTick + base;
+                if (t >= startTick && t < endTick) {
+                    int sample = (int)((t - startTick) / ticksPerSample);
+                    hits.push_back({juce::jlimit(0, numSamples - 1, sample), &n});
+                    midi.addEvent(juce::MidiMessage::noteOn(n.channel + 1, n.pitch,
+                                                            (juce::uint8)n.velocity), sample);
+                    int offSample = sample + (int)(n.durationTicks / ticksPerSample);
+                    if (offSample < numSamples)
+                        midi.addEvent(juce::MidiMessage::noteOff(n.channel + 1, n.pitch), offSample);
+                }
+            }
+        }
+    }
+
+    if (!preview) return;
+    size_t hitIdx = 0;
+    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.sample < b.sample; });
+    for (int i = 0; i < numSamples; ++i) {
+        while (hitIdx < hits.size() && hits[hitIdx].sample == i) {
+            const Note& n = *hits[hitIdx].note;
+            for (auto& v : voices_) {
+                if (v.env <= 0.001) {
+                    v.pitch = n.pitch;
+                    v.channel = n.channel;
+                    v.freq = 440.0 * std::pow(2.0, (n.pitch - 69) / 12.0);
+                    v.phase = 0.0;
+                    v.env = n.velocity / 127.0;
+                    break;
+                }
+            }
+            ++hitIdx;
+        }
+        float sample = 0.0f;
+        for (auto& v : voices_) {
+            if (v.env <= 0.001) continue;
+            double decay = v.channel == 9 ? 0.9993 : (v.channel == 2 ? 0.99995 : 0.99985);
+            v.env *= decay;
+            if (v.channel == 9) {
+                // bateria: ruido filtrado pelo envelope; bumbo = seno grave
+                if (v.pitch == 36) {
+                    v.phase += 2.0 * juce::MathConstants<double>::pi * 55.0 / sampleRate_;
+                    sample += (float)(std::sin(v.phase) * v.env * 0.9);
+                } else {
+                    sample += (noiseRng_.nextFloat() * 2.0f - 1.0f) * (float)v.env * 0.25f;
+                }
+            } else if (v.channel == 2) {
+                // 808: fundamental + harmonico audivel em alto-falante pequeno
+                v.phase += 2.0 * juce::MathConstants<double>::pi * v.freq / sampleRate_;
+                sample += (float)((std::sin(v.phase) + 0.4 * std::sin(2.0 * v.phase)) * v.env * 0.55);
+            } else {
+                // guitarra limpa simples: fundamental + harmonicos suaves
+                v.phase += 2.0 * juce::MathConstants<double>::pi * v.freq / sampleRate_;
+                sample += (float)((std::sin(v.phase) + 0.3 * std::sin(2.0 * v.phase)
+                                   + 0.12 * std::sin(3.0 * v.phase)) * v.env * 0.22);
+            }
+        }
+        left[i] = right[i] = juce::jlimit(-0.95f, 0.95f, sample);
+    }
+}
+
+juce::AudioProcessorEditor* BackgroundJDProcessor::createEditor()
+{
+    return new BackgroundJDEditor(*this);
+}
+
+void BackgroundJDProcessor::getStateInformation(juce::MemoryBlock& destData)
+{
+    auto state = apvts.copyState();
+    state.setProperty("seed", (juce::int64)seed_.load(), nullptr);
+    state.setProperty("seedLocked", seedLocked_.load(), nullptr);
+    juce::MemoryOutputStream stream(destData, true);
+    state.writeToStream(stream);
+}
+
+void BackgroundJDProcessor::setStateInformation(const void* data, int sizeInBytes)
+{
+    juce::MemoryInputStream stream(data, (size_t)sizeInBytes, false);
+    auto state = juce::ValueTree::readFromStream(stream);
+    if (state.isValid()) {
+        apvts.replaceState(state);
+        seed_.store((std::uint64_t)(juce::int64)state.getProperty("seed", 0));
+        seedLocked_.store((bool)state.getProperty("seedLocked", false));
+        rebuildLoop();
+    }
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new BackgroundJDProcessor();
+}

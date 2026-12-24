@@ -1,0 +1,78 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "backgroundjd/Generator.h"
+#include "backgroundjd/Tab.h"
+#include <atomic>
+#include <mutex>
+#include <random>
+
+// Background JD — casca VST3 (Fase 1).
+// Toda a regra musical mora no nucleo (core/); aqui so transporte,
+// preview simples, saida MIDI e estado.
+class BackgroundJDProcessor : public juce::AudioProcessor
+{
+public:
+    BackgroundJDProcessor();
+    ~BackgroundJDProcessor() override = default;
+
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "Background JD"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    void getStateInformation(juce::MemoryBlock& destData) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
+
+    // --- API para a interface ---
+    void generateNew();                 // seed nova, 100% randomica
+    void regenerateSameSeed();          // aplica parametros na mesma seed
+    backgroundjd::Loop currentLoop() const;
+    backgroundjd::Parameters currentParameters() const;
+    std::uint64_t seed() const { return seed_.load(); }
+    void setSeedLocked(bool locked) { seedLocked_.store(locked); }
+    bool seedLocked() const { return seedLocked_.load(); }
+    juce::String exportMidiToFile(const juce::File& file);
+    void setFx(bool on) { fx_.store(on); }
+    void setHyper(bool on) { hyper_.store(on); }
+
+    juce::AudioProcessorValueTreeState apvts;
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    backgroundjd::Parameters readParameters() const;
+    void rebuildLoop();
+
+    std::atomic<std::uint64_t> seed_{0};
+    std::atomic<bool> seedLocked_{false};
+    std::atomic<bool> fx_{false};
+    std::atomic<bool> hyper_{false};
+    mutable std::mutex loopMutex_;
+    backgroundjd::Loop loop_;
+    backgroundjd::Parameters lastParams_;
+
+    double sampleRate_ = 44100.0;
+    double loopPositionTicks_ = 0.0;    // posicao interna quando DAW parada
+    bool wasPlaying_ = false;
+
+    // Preview simples: vozes senoidais com envelope (guitarra/808) e ruido (bateria)
+    struct Voice { int pitch = -1; int channel = 0; double phase = 0, env = 0, freq = 440; };
+    std::vector<Voice> voices_;
+    juce::Random noiseRng_;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BackgroundJDProcessor)
+};
