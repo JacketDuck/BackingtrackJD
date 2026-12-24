@@ -169,8 +169,7 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
                 {0,8,11,14,-1,-1}, {2,6,10,14,-1,-1},
             };
             const int* arp = kArp[rng() % 5];
-            // Pad sustentado por baixo (synth/keys das backing tracks
-            // de referencia: Goose, G.O.A.T., The Worst).
+            // Pad sustentado por baixo (synth/keys).
             for (int i = 0; i < 3 && i < (int)tones.size(); ++i) {
                 Note pad;
                 pad.startTick = bar * barTicks;
@@ -267,7 +266,7 @@ std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& cho
             }
             if (uni(rng) < 0.35 + p.complexity * 0.4) {
                 // aproximacao melodica no fim do compasso (baixo tocado,
-                // nao so fundamental: referencia Goose/G.O.A.T.)
+                // nao so fundamental)
                 int nextRoot = chords[(bar + 1) % (int)chords.size()].rootPitch;
                 Note ap;
                 ap.startTick = bar * barTicks + 13 * (kPpq / 4);

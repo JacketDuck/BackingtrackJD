@@ -15,7 +15,7 @@ enum class Layer { Melody = 0, Chords = 1, Bass = 2, Drums = 3 };
 enum class Mode { Backing, Full };
 // Groove da base. Trap: half-time ~140-150 BPM, caixa so no tempo 3,
 // chimbal em semicolcheias com rolls, 808 longo na fundamental
-// (referencia: backing da parte do Tim Henson em "Ojo de la Tormenta").
+// guitarra limpa espacada por cima.
 enum class Groove { Trap, Rock };
 // Estilos independentes por camada: trocaveis na mesma seed, sem alterar
 // as outras camadas (a seed e consumida na mesma ordem por camada).

@@ -7,22 +7,18 @@ por audição de exemplos (Fase 0 concluída)
 ## 1. Visão do produto
 
 Plugin VST3 open source que gera, do zero e 100% proceduralmente, loops de
-background musical em MIDI no estilo Polyphia/math rock com groove trap,
+background musical em MIDI no estilo math rock moderno com groove trap,
 para o músico tocar guitarra por cima sem compor o fundo do zero.
 
-Referências de estilo (inspiração, sem copiar material existente):
-- Guitar backing tracks estilo Polyphia do YouTube: progressão simples,
-  acordes sustentados, espaço para a guitarra.
-- Backing da parte do Tim Henson em "Ojo de la Tormenta": beat trap
-  programado, 808 longo, chimbal com rolls, guitarra limpa espaçada.
-- Referências enviadas pelo Wesley em 2026-12-23 (analisadas por áudio,
-  só estilo, sem copiar notas): "Goose" guitar-less backing (Polyphia),
-  "G.O.A.T." guitarless backing, "The Worst" backing com Scott e demo
-  Archetype: Tim Henson. Leitura: backing sem guitarra lead, andamento
-  rápido (~123–163 BPM, padrão 152), bateria trap densa com chimbal
-  aberto e ghost snare, sub forte, pad de synth sustentado sob arpejo
-  espaçado e baixo melódico com aproximação cromática e oitavas
-  (baixo tocado, não só fundamental).
+Perfil de estilo buscado (geração original, sem copiar material existente):
+- Backing tracks de guitarra: progressão simples, acordes sustentados,
+  espaço para a guitarra.
+- Beat trap programado, 808 longo, chimbal com rolls, guitarra limpa
+  espaçada.
+- Backing sem guitarra lead, andamento rápido (~123–163 BPM, padrão 152),
+  bateria trap densa com chimbal aberto e ghost snare, sub forte, pad de
+  synth sustentado sob arpejo espaçado e baixo melódico com aproximação
+  cromática e oitavas (baixo tocado, não só fundamental).
 
 ## 2. Decisões fechadas (2026-12-23)
 
@@ -125,7 +121,7 @@ Padrão de fábrica aprovado por audição: Backing + bateria Trap + baixo
 
 ### RF04 — Interface e estado
 - Janela redimensionável, visual moderno e escuro, identidade própria
-  (sem marca/imagem do Polyphia).
+  (identidade visual própria).
 - Controles: gerar (sempre novo), travar seed, modo, estilo por camada,
   tom/escala, compasso, complexidade, oitavas, bass boost, camadas,
   play e exportar. Piano roll simplificado por camada (Fase 2).

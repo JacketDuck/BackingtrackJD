@@ -1,7 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// Visual moderno estilo Neural DSP: fundo escuro profundo, acento
+// Visual moderno: fundo escuro profundo, acento
 // ciano/violeta, knobs rotativos com arco luminoso, cards arredondados.
 namespace bjd {
 inline const juce::Colour bg{0xff0b0d12};

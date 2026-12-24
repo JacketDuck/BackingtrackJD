@@ -117,7 +117,7 @@ void BackgroundJDEditor::paint(juce::Graphics& g)
                               juce::Colour(0xff10141f), 0, bounds.getHeight(), false);
     g.setGradientFill(grad);
     g.fillAll();
-    // brilho de acento no topo, estilo Neural DSP
+    // brilho de acento no topo
     juce::ColourGradient glow(bjd::accent.withAlpha(0.20f), bounds.getCentreX(), 0,
                               juce::Colours::transparentBlack, bounds.getCentreX(), 220.0f, true);
     g.setGradientFill(glow);

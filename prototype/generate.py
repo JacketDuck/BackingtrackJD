@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Background JD - Fase 0: prototipo do nucleo gerador (Python, descartavel).
-Gera loop MIDI procedural estilo math rock/Polyphia + preview WAV simples.
+Gera loop MIDI procedural estilo math rock moderno + preview WAV simples.
 O nucleo final sera C++ compartilhado; este prototipo valida a vibe musical.
 """
 import random, struct, math, os
