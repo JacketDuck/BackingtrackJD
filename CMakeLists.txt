@@ -5,6 +5,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Nucleo compartilhado (Windows VST3 + Android APK via JUCE nas cascas)
+add_library(shine_mp3 STATIC
+    core/third_party/shine/bitstream.c core/third_party/shine/huffman.c
+    core/third_party/shine/l3bitstream.c core/third_party/shine/l3loop.c
+    core/third_party/shine/l3mdct.c core/third_party/shine/l3subband.c
+    core/third_party/shine/layer3.c core/third_party/shine/reservoir.c
+    core/third_party/shine/tables.c)
+target_include_directories(shine_mp3 PUBLIC core/third_party/shine)
 add_library(backgroundjd_core core/src/Generator.cpp core/src/Tab.cpp)
 target_include_directories(backgroundjd_core PUBLIC core/include)
 
@@ -47,6 +54,7 @@ if(BJD_BUILD_PLUGIN)
         JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(BackgroundJDPlugin PRIVATE
         backgroundjd_core
+        shine_mp3
         juce::juce_audio_utils
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

@@ -47,8 +47,12 @@ public:
     std::uint64_t seed() const { return seed_.load(); }
     void setSeedLocked(bool locked) { seedLocked_.store(locked); }
     bool seedLocked() const { return seedLocked_.load(); }
-    juce::String exportMidiToFile(const juce::File& file);
-    juce::String exportWavToFile(const juce::File& file);
+    juce::String exportMidiToFile(const juce::File& file, int layer = -1);
+    juce::String exportMp3ToFile(const juce::File& file, int layer = -1);
+    void setVariation(int v) { variation_.store(v); rebuildLoop(); }
+    int variation() const { return variation_.load(); }
+    bool fxOn() const { return fx_.load(); }
+    bool hyperOn() const { return hyper_.load(); }
     void setFx(bool on) { fx_.store(on); }
     void setHyper(bool on) { hyper_.store(on); }
     void setInternalPlaying(bool on) { internalPlaying_.store(on); }
@@ -68,6 +72,7 @@ private:
     std::atomic<bool> fx_{false};
     std::atomic<bool> hyper_{false};
     std::atomic<bool> internalPlaying_{false};
+    std::atomic<int> variation_{1};  // 0=A 1=B(base) 2=C 3=D, mesma seed
     std::atomic<double> playheadFraction_{0.0};
     void parameterChanged(const juce::String&, float) override { rebuildLoop(); }
     std::vector<float> delayBuffer_;

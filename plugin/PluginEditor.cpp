@@ -47,19 +47,19 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
             });
     };
     addAndMakeVisible(exportMidiButton_);
-    exportWavButton_.onClick = [this] {
+    exportMp3Button_.onClick = [this] {
         auto chooser = std::make_shared<juce::FileChooser>(
-            "Exportar WAV", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.wav");
+            "Exportar MP3", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+            "*.mp3");
         chooser->launchAsync(juce::FileBrowserComponent::saveMode,
             [this, chooser](const juce::FileChooser& fc) {
                 auto file = fc.getResult();
                 if (file != juce::File())
-                    statusLabel_.setText(processor_.exportWavToFile(file.withFileExtension("wav")),
+                    statusLabel_.setText(processor_.exportMp3ToFile(file.withFileExtension("mp3")),
                                          juce::dontSendNotification);
             });
     };
-    addAndMakeVisible(exportWavButton_);
+    addAndMakeVisible(exportMp3Button_);
 
     addCombo("mode", "Modo");
     addCombo("drums", "Bateria");
@@ -99,10 +99,49 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addAndMakeVisible(fxButton_);
     addAndMakeVisible(hyperSwitch_);
 
+    presetLabel_.setText("Preset", juce::dontSendNotification);
+    addAndMakeVisible(presetLabel_);
+    if (auto* param = dynamic_cast<juce::AudioParameterChoice*>(processor_.apvts.getParameter("preset")))
+        presetCombo_.addItemList(param->choices, 1);
+    presetAtt_ = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        processor_.apvts, "preset", presetCombo_);
+    presetCombo_.onChange = [this] { applyPreset(presetCombo_.getSelectedItemIndex()); };
+    addAndMakeVisible(presetCombo_);
+    variationLabel_.setText(juce::String::fromUTF8("Varia\xc3\xa7\xc3\xa3o"), juce::dontSendNotification);
+    addAndMakeVisible(variationLabel_);
+    const char* varNames[4] = {"A", "B", "C", "D"};
+    for (int i = 0; i < 4; ++i) {
+        variationButtons_[i].setButtonText(varNames[i]);
+        variationButtons_[i].onClick = [this, i] { processor_.setVariation(i); refreshVariation(); };
+        addAndMakeVisible(variationButtons_[i]);
+    }
+    midiLayerLabel_.setText("MIDI por camada", juce::dontSendNotification);
+    addAndMakeVisible(midiLayerLabel_);
+    stemLabel_.setText("Stems MP3", juce::dontSendNotification);
+    addAndMakeVisible(stemLabel_);
+    const char* layerNames[4] = {"Melodia", "Acordes", "Baixo", "Bateria"};
+    for (int i = 0; i < 4; ++i) {
+        midiLayerButtons_[i].setButtonText(layerNames[i]);
+        midiLayerButtons_[i].onClick = [this, i] { exportLayer(true, i); };
+        addAndMakeVisible(midiLayerButtons_[i]);
+        stemButtons_[i].setButtonText(layerNames[i]);
+        stemButtons_[i].onClick = [this, i] { exportLayer(false, i); };
+        addAndMakeVisible(stemButtons_[i]);
+    }
+    // estado restaurado (FX/HYPER/variação salvos no projeto)
+    if (processor_.fxOn()) {
+        fxButton_.setToggleState(true, juce::dontSendNotification);
+        processor_.setFx(true);
+        hyperSwitch_.setEnabled(true);
+        hyperSwitch_.setAlpha(1.0f);
+        hyperSwitch_.on = processor_.hyperOn();
+        hyperSwitch_.repaint();
+    }
+    refreshVariation();
     refreshSeed();
 
     // setSize por ultimo: garante resized() com todos os controles ja criados
-    setSize(980, 860);
+    setSize(980, 980);
     resized();
 }
 
@@ -184,6 +223,13 @@ void BackgroundJDEditor::resized()
     fxButton_.setBounds(toggles.removeFromLeft(70).reduced(3));
     hyperSwitch_.setBounds(toggles.removeFromLeft(110).reduced(3));
 
+    auto presetRow = area.removeFromTop(48);
+    presetLabel_.setBounds(presetRow.removeFromLeft(56).reduced(3));
+    presetCombo_.setBounds(presetRow.removeFromLeft(300).reduced(3));
+    variationLabel_.setBounds(presetRow.removeFromLeft(76).reduced(3));
+    for (auto& b : variationButtons_)
+        b.setBounds(presetRow.removeFromLeft(64).reduced(3));
+
     // combos em grade compacta
     std::vector<Control*> combos, knobs;
     for (auto& c : controls_)
@@ -213,9 +259,76 @@ void BackgroundJDEditor::resized()
 
     auto exports = area.removeFromTop(48);
     exportMidiButton_.setBounds(exports.removeFromLeft(exports.getWidth() / 2).reduced(3));
-    exportWavButton_.setBounds(exports.reduced(3));
+    exportMp3Button_.setBounds(exports.reduced(3));
+    auto midiRow = area.removeFromTop(44);
+    midiLayerLabel_.setBounds(midiRow.removeFromLeft(120).reduced(3));
+    { const int w = midiRow.getWidth() / 4;
+      for (auto& b : midiLayerButtons_) b.setBounds(midiRow.removeFromLeft(w).reduced(3)); }
+    auto stemRow = area.removeFromTop(44);
+    stemLabel_.setBounds(stemRow.removeFromLeft(120).reduced(3));
+    { const int w = stemRow.getWidth() / 4;
+      for (auto& b : stemButtons_) b.setBounds(stemRow.removeFromLeft(w).reduced(3)); }
     statusLabel_.setBounds(area.removeFromTop(20));
     pianoRoll_.setBounds(area.reduced(0, 4));
+}
+
+
+void BackgroundJDEditor::refreshVariation()
+{
+    for (int i = 0; i < 4; ++i)
+        variationButtons_[i].setName(i == processor_.variation() ? "primary" : "");
+    repaint();
+}
+
+void BackgroundJDEditor::exportLayer(bool midi, int layer)
+{
+    static const char* names[4] = {"melodia", "acordes", "baixo", "bateria"};
+    auto chooser = std::make_shared<juce::FileChooser>(
+        midi ? "Exportar MIDI da camada" : "Exportar stem MP3",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+            .getChildFile(juce::String("background-jd-") + names[layer] + (midi ? ".mid" : ".mp3")),
+        midi ? "*.mid" : "*.mp3");
+    chooser->launchAsync(juce::FileBrowserComponent::saveMode,
+        [this, chooser, midi, layer](const juce::FileChooser& fc) {
+            auto file = fc.getResult();
+            if (file != juce::File())
+                statusLabel_.setText(midi ? processor_.exportMidiToFile(file.withFileExtension("mid"), layer)
+                                          : processor_.exportMp3ToFile(file.withFileExtension("mp3"), layer),
+                                     juce::dontSendNotification);
+        });
+}
+
+void BackgroundJDEditor::applyPreset(int idx)
+{
+    if (idx <= 0) return;
+    // modo, bateria, baixo, acordes, melodia, complexidade, bpm, humanizacao, bassBoost, fx, hyper
+    struct P { int mode, drums, bass, chords, melody; float cx, bpm, hum, boost; bool fx, hyper; };
+    static const P presets[5] = {
+        {},
+        {0, 0, 0, 1, 0, 0.25f, 145.0f, 0.15f, 1.0f, true, false},   // Trap melancolico
+        {0, 2, 2, 0, 0, 0.55f, 160.0f, 0.10f, 0.7f, true, false},   // Math rock limpo
+        {1, 2, 2, 2, 1, 0.70f, 165.0f, 0.08f, 0.9f, true, true},    // Hyper pesado
+        {0, 1, 1, 1, 0, 0.15f, 110.0f, 0.35f, 0.6f, true, false},   // Lo-fi espacado
+    };
+    const P& pr = presets[juce::jlimit(0, 4, idx)];
+    auto setChoice = [this](const char* id, int v) {
+        if (auto* param = dynamic_cast<juce::AudioParameterChoice*>(processor_.apvts.getParameter(id)))
+            param->setValueNotifyingHost(param->convertTo0to1((float)v));
+    };
+    auto setFloat = [this](const char* id, float v) {
+        if (auto* param = processor_.apvts.getParameter(id))
+            param->setValueNotifyingHost(param->convertTo0to1(v));
+    };
+    setChoice("mode", pr.mode); setChoice("drums", pr.drums); setChoice("bass", pr.bass);
+    setChoice("chords", pr.chords); setChoice("melody", pr.melody);
+    setFloat("complexity", pr.cx); setFloat("bpm", pr.bpm);
+    setFloat("humanize", pr.hum); setFloat("bassBoost", pr.boost);
+    fxButton_.setToggleState(pr.fx, juce::sendNotification);
+    hyperSwitch_.on = pr.fx && pr.hyper;
+    processor_.setHyper(hyperSwitch_.on);
+    hyperSwitch_.repaint();
+    processor_.regenerateSameSeed();
+    refreshSeed();
 }
 
 

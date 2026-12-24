@@ -79,5 +79,7 @@ bool writeMidiFile(const Loop& loop, const std::string& path);
 
 // Serializa o MIDI em memoria (para drag & drop / compartilhar).
 std::vector<std::uint8_t> midiBytes(const Loop& loop);
+// layer: -1 = completo; 0..3 = so aquela camada (Melodia/Acordes/Baixo/Bateria)
+std::vector<std::uint8_t> midiBytes(const Loop& loop, int layer);
 
 } // namespace backgroundjd

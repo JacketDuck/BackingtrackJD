@@ -22,6 +22,7 @@ public class BladeSwitchView extends View {
         setMinimumHeight((int) (64 * d));
     }
     public void setListener(Listener l) { listener = l; }
+    public void setOn(boolean v) { if (v && !enabledSwitch) return; on = v; invalidate(); if (listener != null) listener.onChange(on); }
     public void setEnabledSwitch(boolean e) {
         enabledSwitch = e;
         if (!e && on) { on = false; if (listener != null) listener.onChange(false); }

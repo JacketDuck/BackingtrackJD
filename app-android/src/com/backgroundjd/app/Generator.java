@@ -286,7 +286,9 @@ public class Generator {
     }
 
     // ---- MIDI ----
-    public static byte[] midiBytes(Loop loop) {
+    public static byte[] midiBytes(Loop loop) { return midiBytes(loop, -1); }
+    // layer: -1 completo; 0..3 so aquela camada
+    public static byte[] midiBytes(Loop loop, int layer) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         List<byte[]> chunks = new ArrayList<>();
         int tempo = 60000000 / Math.max(20, loop.params.bpm);
@@ -299,6 +301,7 @@ public class Generator {
                 (byte)loop.params.beatsPerBar,(byte)denomPow,0x18,0x08});
         chunks.add(trackChunk(meta, metaData));
         for (Track t : loop.tracks) {
+            if (layer >= 0 && t.layer != layer) continue;
             List<int[]> ev = new ArrayList<>();
             List<byte[]> data = new ArrayList<>();
             ByteArrayOutputStream name = new ByteArrayOutputStream();

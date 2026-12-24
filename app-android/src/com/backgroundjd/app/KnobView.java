@@ -25,6 +25,7 @@ public class KnobView extends View {
         setMinimumHeight((int) (116 * d));
     }
     public float getValue() { return value; }
+    public void setValue(float v) { value = Math.max(min, Math.min(max, v)); invalidate(); }
     public void setListener(Listener l) { listener = l; }
 
     @Override protected void onDraw(Canvas canvas) {

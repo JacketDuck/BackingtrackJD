@@ -51,7 +51,10 @@ public class MainActivity extends Activity {
     AudioTrack audioTrack;
     SecureRandom secureRandom = new SecureRandom();
 
-    Spinner modeSp, drumsSp, bassSp, chordsSp, melodySp, rootSp, scaleSp, meterSp;
+    Spinner modeSp, drumsSp, bassSp, chordsSp, melodySp, rootSp, scaleSp, meterSp, presetSp;
+    int variation = 1; // 0=A 1=B(base) 2=C 3=D, mesma seed
+    Button[] variationButtons = new Button[4];
+    boolean applyingPreset = false;
     Spinner bassOctSp, chordOctSp, melodyOctSp;
     SeekBar complexityBar, boostBar, humanizeBar, bpmBar;
     TextView bpmLabel;
@@ -202,6 +205,27 @@ public class MainActivity extends Activity {
         layers.addView(hyper, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        LinearLayout presetRow = row(root);
+        presetSp = spinner(presetRow, "Preset", new String[]{"Personalizado",
+                "Trap melancolico", "Math rock limpo", "Hyper pesado", "Lo-fi espacado"}, 0);
+        LinearLayout varCol = new LinearLayout(this);
+        varCol.setOrientation(LinearLayout.VERTICAL);
+        varCol.setLayoutParams(new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f));
+        varCol.addView(label("Variacao (mesma seed)", 12, MUTED, false));
+        LinearLayout varRow = new LinearLayout(this);
+        varRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] varNames = {"A", "B", "C", "D"};
+        for (int i = 0; i < 4; i++) {
+            final int vi = i;
+            Button vb = button(varNames[i], i == variation);
+            vb.setOnClickListener(v -> { variation = vi; refreshVariation(); regenerate(); });
+            variationButtons[i] = vb;
+            varRow.addView(vb);
+        }
+        varCol.addView(varRow);
+        presetRow.addView(varCol);
+
         LinearLayout r1 = row(root);
         modeSp = spinner(r1, "Modo", new String[]{"Backing (so a base)", "Full (com guitarra)"}, 0);
         drumsSp = spinner(r1, "Bateria", new String[]{"Trap", "Rock", "MathRock"}, 0);
@@ -250,10 +274,33 @@ public class MainActivity extends Activity {
         midiBtn.setOnClickListener(v -> shareFile("background-jd.mid",
                 Generator.midiBytes(loop), "audio/midi"));
         exports.addView(midiBtn);
-        Button wavBtn = button("Compartilhar WAV", false);
-        wavBtn.setOnClickListener(v -> shareFile("background-jd.wav",
-                renderWav(loop), "audio/wav"));
+        Button wavBtn = button("Compartilhar MP3", false);
+        wavBtn.setOnClickListener(v -> shareFile("background-jd.mp3",
+                renderMp3(loop), "audio/mpeg"));
         exports.addView(wavBtn);
+
+        String[] layerNames2 = {"Melodia", "Acordes", "Baixo", "Bateria"};
+        String[] layerFiles = {"melodia", "acordes", "baixo", "bateria"};
+        root.addView(label("MIDI por camada", 12, MUTED, false));
+        LinearLayout midiRow = row(root);
+        for (int i = 0; i < 4; i++) {
+            final int li = i;
+            Button b = button(layerNames2[i], false);
+            b.setTextSize(12);
+            b.setOnClickListener(v -> shareFile("background-jd-" + layerFiles[li] + ".mid",
+                    Generator.midiBytes(loop, li), "audio/midi"));
+            midiRow.addView(b);
+        }
+        root.addView(label("Stems MP3", 12, MUTED, false));
+        LinearLayout stemRow = row(root);
+        for (int i = 0; i < 4; i++) {
+            final int li = i;
+            Button b = button(layerNames2[i], false);
+            b.setTextSize(12);
+            b.setOnClickListener(v -> shareFile("background-jd-" + layerFiles[li] + ".mp3",
+                    renderMp3(loop, li), "audio/mpeg"));
+            stemRow.addView(b);
+        }
 
         statusLabel = label("", 12, MUTED, false);
         root.addView(statusLabel);
@@ -266,6 +313,49 @@ public class MainActivity extends Activity {
 
         setContentView(scroll);
         attachLiveListeners();
+    }
+
+    void refreshVariation() {
+        for (int i = 0; i < 4; i++) {
+            Button b = variationButtons[i];
+            if (b == null) continue;
+            if (i == variation) {
+                GradientDrawable g = new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT, new int[]{ACCENT, ACCENT2});
+                g.setCornerRadius(24f);
+                b.setBackground(g); b.setTextColor(BG);
+            } else {
+                b.setBackground(rounded(PANEL, EDGE)); b.setTextColor(TEXT);
+            }
+        }
+    }
+
+    void applyPreset(int idx) {
+        if (idx <= 0) return;
+        // modo, bateria, baixo, acordes, melodia, complexidade, bpm, humanizacao, bassBoost, fx, hyper
+        Object[][] presets = {
+            {},
+            {0, 0, 0, 1, 0, 25, 145, 15, 100, true, false},   // Trap melancolico
+            {0, 2, 2, 0, 0, 55, 160, 10, 70, true, false},    // Math rock limpo
+            {1, 2, 2, 2, 1, 70, 165, 8, 90, true, true},      // Hyper pesado
+            {0, 1, 1, 1, 0, 15, 110, 35, 60, true, false},    // Lo-fi espacado
+        };
+        Object[] pr = presets[idx];
+        applyingPreset = true;
+        modeSp.setSelection((Integer) pr[0]);
+        drumsSp.setSelection((Integer) pr[1]);
+        bassSp.setSelection((Integer) pr[2]);
+        chordsSp.setSelection((Integer) pr[3]);
+        melodySp.setSelection((Integer) pr[4]);
+        complexityKnob.setValue((Integer) pr[5]);
+        bpmBar.setProgress((Integer) pr[6] - 100);
+        bpmLabel.setText("Andamento: " + pr[6] + " BPM");
+        humanizeKnob.setValue((Integer) pr[7]);
+        boostKnob.setValue((Integer) pr[8]);
+        fxCheck.setChecked((Boolean) pr[9]);
+        if (hyperSwitchRef != null) hyperSwitchRef.setOn((Boolean) pr[9] && (Boolean) pr[10]);
+        applyingPreset = false;
+        regenerate();
     }
 
     void attachLiveListeners() {
@@ -285,6 +375,12 @@ public class MainActivity extends Activity {
             public void onStartTrackingTouch(SeekBar b) {}
             public void onStopTrackingTouch(SeekBar b) {}
         };
+        presetSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                if (!applyingPreset) applyPreset(pos);
+            }
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
         for (CheckBox cb : layerChecks)
             cb.setOnCheckedChangeListener((b, checked) -> regenerate());
     }
@@ -303,7 +399,9 @@ public class MainActivity extends Activity {
         params.bassOctave = Math.round(bassOctKnob.getValue());
         params.chordOctave = Math.round(chordOctKnob.getValue());
         params.melodyOctave = Math.round(melodyOctKnob.getValue());
-        params.complexity = complexityKnob.getValue() / 100.0;
+        double[] varOffset = {-0.20, 0.0, 0.18, 0.35};
+        params.complexity = Math.max(0.0, Math.min(1.0,
+                complexityKnob.getValue() / 100.0 + varOffset[variation]));
         params.bassBoost = boostKnob.getValue() / 100.0;
         params.humanize = humanizeKnob.getValue() / 100.0;
         params.bpm = 100 + bpmBar.getProgress();
@@ -508,13 +606,15 @@ public class MainActivity extends Activity {
         }
     }
 
-    byte[] renderWav(Generator.Loop current) {
+    byte[] renderMp3(Generator.Loop current) { return renderMp3(current, -1); }
+    byte[] renderMp3(Generator.Loop current, int layer) {
         int sr = 44100;
         double spt = 60.0 / current.params.bpm / Generator.PPQ;
         int total = (int) (current.totalTicks * spt * sr) + sr / 2;
         double[] mix = new double[total];
         java.util.Random noise = new java.util.Random(42);
         for (Generator.Track t : current.tracks) {
+            if (layer >= 0 && t.layer != layer) continue;
             for (Generator.Note n : t.notes) {
                 int start = (int) (n.start * spt * sr);
                 int len = Math.max(1024, (int) (n.dur * spt * sr));
@@ -540,23 +640,12 @@ public class MainActivity extends Activity {
         }
         // delay pontuado + reverb (so no bus melodico simplificado)
         int delayLen = (int) (sr * 60.0 / current.params.bpm * 0.75);
-        for (int i = delayLen; i < total; i++)
+        for (int i = delayLen; layer != 3 && i < total; i++)
             mix[i] += mix[i - delayLen] * 0.18;
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        try {
-            int dataSize = total * 2;
-            out.write("RIFF".getBytes()); writeIntLE(out, 36 + dataSize);
-            out.write("WAVEfmt ".getBytes()); writeIntLE(out, 16);
-            writeShortLE(out, 1); writeShortLE(out, 1);
-            writeIntLE(out, sr); writeIntLE(out, sr * 2);
-            writeShortLE(out, 2); writeShortLE(out, 16);
-            out.write("data".getBytes()); writeIntLE(out, dataSize);
-            for (double v : mix) {
-                short smp = (short) (Math.tanh(v * 1.15) * 0.92 * 32767);
-                out.write(smp & 0xFF); out.write((smp >> 8) & 0xFF);
-            }
-        } catch (Exception ignored) {}
-        return out.toByteArray();
+        short[] pcm = new short[total];
+        for (int i = 0; i < total; i++)
+            pcm[i] = (short) (Math.tanh(mix[i] * 1.15) * 0.92 * 32767);
+        return ShineMp3.encode(pcm, sr, 128);
     }
     void writeIntLE(java.io.ByteArrayOutputStream o, int v) {
         o.write(v & 0xFF); o.write((v >> 8) & 0xFF);

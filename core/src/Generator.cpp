@@ -472,7 +472,8 @@ Loop generate(const Parameters& params) {
     return loop;
 }
 
-std::vector<std::uint8_t> midiBytes(const Loop& loop) {
+std::vector<std::uint8_t> midiBytes(const Loop& loop) { return midiBytes(loop, -1); }
+std::vector<std::uint8_t> midiBytes(const Loop& loop, int layer) {
     std::vector<std::vector<std::uint8_t>> chunks;
     int tempo = 60000000 / std::max(20, loop.params.bpm);
     int denomPow = loop.params.beatUnit == 8 ? 3 : 2;
@@ -483,6 +484,7 @@ std::vector<std::uint8_t> midiBytes(const Loop& loop) {
              (std::uint8_t)denomPow, 0x18, 0x08}},
     }));
     for (const auto& t : loop.tracks) {
+        if (layer >= 0 && (int)t.layer != layer) continue;
         std::vector<std::pair<int, std::vector<std::uint8_t>>> ev;
         std::vector<std::uint8_t> nameEv = {0xFF, 0x03};
         appendVarLen(nameEv, (std::uint32_t)t.name.size());

@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include <juce_audio_formats/juce_audio_formats.h>
+extern "C" {
+#include "layer3.h"
+}
 #include <cmath>
 
 using namespace backgroundjd;
@@ -28,6 +30,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::creat
     auto addChoice = [&](const char* id, const char* name, juce::StringArray choices, int def) {
         params.push_back(std::make_unique<juce::AudioParameterChoice>(id, name, choices, def));
     };
+    addChoice("preset", "Preset", {"Personalizado", juce::String::fromUTF8("Trap melanc\xc3\xb3" "lico"),
+        "Math rock limpo", "Hyper pesado", juce::String::fromUTF8("Lo-fi espa\xc3\xa7" "ado")}, 0);
     addChoice("mode", "Modo", {juce::String::fromUTF8("Backing (s\xc3\xb3 a base)"), "Full (com guitarra)"}, 0);
     addChoice("drums", "Bateria", {"Trap", "Rock", "MathRock"}, 0);
     addChoice("bass", "Baixo", {"808 trap", "Sustentado", "Groove"}, 0);
@@ -71,7 +75,8 @@ Parameters BackgroundJDProcessor::readParameters() const
     int m = (int)get("meter");
     p.beatsPerBar = meters[m][0];
     p.beatUnit = meters[m][1];
-    p.complexity = get("complexity");
+    static const double varOffset[4] = {-0.20, 0.0, 0.18, 0.35};
+    p.complexity = juce::jlimit(0.0, 1.0, (double)get("complexity") + varOffset[juce::jlimit(0, 3, variation_.load())]);
     p.bassBoost = get("bassBoost");
     p.humanize = get("humanize");
     p.bassOctave = (int)get("bassOctave") - 2;
@@ -117,10 +122,10 @@ Parameters BackgroundJDProcessor::currentParameters() const
     return lastParams_;
 }
 
-juce::String BackgroundJDProcessor::exportMidiToFile(const juce::File& file)
+juce::String BackgroundJDProcessor::exportMidiToFile(const juce::File& file, int layer)
 {
     auto loop = currentLoop();
-    auto bytes = midiBytes(loop);
+    auto bytes = midiBytes(loop, layer);
     if (file.replaceWithData(bytes.data(), bytes.size()))
         return "MIDI exportado: " + file.getFullPathName();
     return "Falha ao exportar MIDI.";
@@ -317,6 +322,9 @@ void BackgroundJDProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     state.setProperty("seed", (juce::int64)seed_.load(), nullptr);
     state.setProperty("seedLocked", seedLocked_.load(), nullptr);
+    state.setProperty("variation", variation_.load(), nullptr);
+    state.setProperty("fx", fx_.load(), nullptr);
+    state.setProperty("hyper", hyper_.load(), nullptr);
     juce::MemoryOutputStream stream(destData, true);
     state.writeToStream(stream);
 }
@@ -329,6 +337,9 @@ void BackgroundJDProcessor::setStateInformation(const void* data, int sizeInByte
         apvts.replaceState(state);
         seed_.store((std::uint64_t)(juce::int64)state.getProperty("seed", 0));
         seedLocked_.store((bool)state.getProperty("seedLocked", false));
+        variation_.store((int)state.getProperty("variation", 1));
+        fx_.store((bool)state.getProperty("fx", false));
+        hyper_.store(fx_.load() && (bool)state.getProperty("hyper", false));
         rebuildLoop();
     }
 }
@@ -338,7 +349,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     return new BackgroundJDProcessor();
 }
 
-juce::String BackgroundJDProcessor::exportWavToFile(const juce::File& file)
+juce::String BackgroundJDProcessor::exportMp3ToFile(const juce::File& file, int layer)
 {
     auto loop = currentLoop();
     auto params = currentParameters();
@@ -348,7 +359,8 @@ juce::String BackgroundJDProcessor::exportWavToFile(const juce::File& file)
     juce::AudioBuffer<float> buffer(1, total);
     buffer.clear();
     auto* data = buffer.getWritePointer(0);
-    for (auto& t : loop.tracks)
+    for (auto& t : loop.tracks) {
+        if (layer >= 0 && (int)t.layer != layer) continue;
         for (auto& n : t.notes) {
             int start = (int)(n.startTick * spt * sr);
             int len = juce::jmax(1024, (int)(n.durationTicks * spt * sr));
@@ -361,14 +373,35 @@ juce::String BackgroundJDProcessor::exportWavToFile(const juce::File& file)
                 data[start + i] += (float)(v * (n.velocity / 127.0) * decay);
             }
         }
-    file.deleteFile();
-    if (auto stream = std::unique_ptr<juce::FileOutputStream>(file.createOutputStream())) {
-        juce::WavAudioFormat wav;
-        if (auto writer = wav.createWriterFor(stream.get(), sr, 1, 16, {}, 0)) {
-            stream.release();
-            writer->writeFromAudioSampleBuffer(buffer, 0, total);
-            return "WAV exportado: " + file.getFullPathName();
-        }
     }
-    return "Falha ao exportar WAV.";
+    // MP3 128 kbps mono via shine (LGPL), mesmo encoder do Android
+    shine_config_t config;
+    shine_set_config_mpeg_defaults(&config.mpeg);
+    config.wave.channels = PCM_MONO;
+    config.wave.samplerate = sr;
+    config.mpeg.mode = MONO;
+    config.mpeg.bitr = 128;
+    shine_t enc = shine_initialise(&config);
+    if (enc == nullptr) return "Falha ao exportar MP3.";
+    file.deleteFile();
+    auto stream = std::unique_ptr<juce::FileOutputStream>(file.createOutputStream());
+    if (!stream) { shine_close(enc); return "Falha ao exportar MP3."; }
+    const int perPass = shine_samples_per_pass(enc);
+    std::vector<int16_t> pcm((size_t)perPass);
+    for (int pos = 0; pos < total; pos += perPass) {
+        for (int i = 0; i < perPass; ++i) {
+            float v = pos + i < total ? std::tanh(data[pos + i] * 1.15f) * 0.92f : 0.0f;
+            pcm[(size_t)i] = (int16_t)juce::jlimit(-32767, 32767, (int)(v * 32767.0f));
+        }
+        int16_t* channels[1] = { pcm.data() };
+        int written = 0;
+        unsigned char* out = shine_encode_buffer(enc, channels, &written);
+        if (written > 0) stream->write(out, (size_t)written);
+    }
+    int written = 0;
+    unsigned char* out = shine_flush(enc, &written);
+    if (written > 0) stream->write(out, (size_t)written);
+    shine_close(enc);
+    stream->flush();
+    return "MP3 exportado: " + file.getFullPathName();
 }

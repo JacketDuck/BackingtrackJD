@@ -36,7 +36,16 @@ private:
     juce::TextButton applyButton_{"Aplicar na mesma seed"};
     juce::ToggleButton lockSeedButton_{"Travar seed"};
     juce::TextButton exportMidiButton_{"Compartilhar MIDI"};
-    juce::TextButton exportWavButton_{"Compartilhar WAV"};
+    juce::TextButton exportMp3Button_{"Compartilhar MP3"};
+    juce::Label presetLabel_, variationLabel_, midiLayerLabel_, stemLabel_;
+    juce::ComboBox presetCombo_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> presetAtt_;
+    juce::TextButton variationButtons_[4];
+    juce::TextButton midiLayerButtons_[4];
+    juce::TextButton stemButtons_[4];
+    void applyPreset(int idx);
+    void refreshVariation();
+    void exportLayer(bool midi, int layer);
     juce::ToggleButton fxButton_{"FX"};
     struct BladeSwitch : juce::Component {
         bool on = false;
