@@ -4,7 +4,6 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     : AudioProcessorEditor(&p), processor_(p)
 {
     setLookAndFeel(&lookAndFeel_);
-    setSize(980, 680);
     setResizable(true, true);
 
     titleLabel_.setText("Background JD", juce::dontSendNotification);
@@ -36,6 +35,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
                                          juce::dontSendNotification);
             });
     };
+    addAndMakeVisible(exportMidiButton_);
 
     addCombo("mode", "Modo");
     addCombo("drums", "Bateria");
@@ -64,6 +64,10 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addAndMakeVisible(hyperButton_);
 
     refreshSeed();
+
+    // setSize por ultimo: garante resized() com todos os controles ja criados
+    setSize(980, 680);
+    resized();
 }
 
 void BackgroundJDEditor::addCombo(const char* id, const juce::String& name)
