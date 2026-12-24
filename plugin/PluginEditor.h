@@ -35,7 +35,8 @@ private:
     juce::TextButton generateButton_{"GERAR NOVO"};
     juce::TextButton applyButton_{"Aplicar na mesma seed"};
     juce::ToggleButton lockSeedButton_{"Travar seed"};
-    juce::TextButton exportMidiButton_{"Exportar MIDI"};
+    juce::TextButton exportMidiButton_{"Compartilhar MIDI"};
+    juce::TextButton exportWavButton_{"Compartilhar WAV"};
     juce::ToggleButton fxButton_{"FX"};
     struct BladeSwitch : juce::Component {
         bool on = false;

@@ -306,3 +306,39 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new BackgroundJDProcessor();
 }
+
+juce::String BackgroundJDProcessor::exportWavToFile(const juce::File& file)
+{
+    auto loop = currentLoop();
+    auto params = currentParameters();
+    const int sr = 44100;
+    double spt = 60.0 / params.bpm / backgroundjd::kPpq;
+    int total = (int)(loop.totalTicks * spt * sr) + sr / 2;
+    juce::AudioBuffer<float> buffer(1, total);
+    buffer.clear();
+    auto* data = buffer.getWritePointer(0);
+    for (auto& t : loop.tracks)
+        for (auto& n : t.notes) {
+            int start = (int)(n.startTick * spt * sr);
+            int len = juce::jmax(1024, (int)(n.durationTicks * spt * sr));
+            double freq = 440.0 * std::pow(2.0, (n.pitch - 69) / 12.0);
+            for (int i = 0; i < len && start + i < total; ++i) {
+                double decay = std::exp(-i / (sr * (n.channel == 9 ? 0.08 : 0.9)));
+                double v = n.channel == 9
+                    ? (n.pitch == 36 ? std::sin(2 * juce::MathConstants<double>::pi * 55.0 * i / sr) * 0.55 : 0.0)
+                    : std::sin(2 * juce::MathConstants<double>::pi * freq * i / sr) * 0.25;
+                data[start + i] += (float)(v * (n.velocity / 127.0) * decay);
+            }
+        }
+    file.deleteFile();
+    if (auto stream = std::unique_ptr<juce::FileOutputStream>(file.createOutputStream())) {
+        juce::WavAudioFormat wav;
+        if (auto writer = std::unique_ptr<juce::AudioFormatWriter>(
+                wav.createWriterFor(stream.get(), sr, 1, 16, {}, 0))) {
+            stream.release();
+            writer->writeFromAudioSampleBuffer(buffer, 0, total);
+            return "WAV exportado: " + file.getFullPathName();
+        }
+    }
+    return "Falha ao exportar WAV.";
+}

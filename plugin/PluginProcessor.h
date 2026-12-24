@@ -48,6 +48,7 @@ public:
     void setSeedLocked(bool locked) { seedLocked_.store(locked); }
     bool seedLocked() const { return seedLocked_.load(); }
     juce::String exportMidiToFile(const juce::File& file);
+    juce::String exportWavToFile(const juce::File& file);
     void setFx(bool on) { fx_.store(on); }
     void setHyper(bool on) { hyper_.store(on); }
     void setInternalPlaying(bool on) { internalPlaying_.store(on); }

@@ -47,6 +47,19 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
             });
     };
     addAndMakeVisible(exportMidiButton_);
+    exportWavButton_.onClick = [this] {
+        auto chooser = std::make_shared<juce::FileChooser>(
+            "Exportar WAV", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+            "*.wav");
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode,
+            [this, chooser](const juce::FileChooser& fc) {
+                auto file = fc.getResult();
+                if (file != juce::File())
+                    statusLabel_.setText(processor_.exportWavToFile(file.withFileExtension("wav")),
+                                         juce::dontSendNotification);
+            });
+    };
+    addAndMakeVisible(exportWavButton_);
 
     addCombo("mode", "Modo");
     addCombo("drums", "Bateria");
@@ -78,7 +91,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     refreshSeed();
 
     // setSize por ultimo: garante resized() com todos os controles ja criados
-    setSize(980, 680);
+    setSize(980, 860);
     resized();
 }
 
@@ -129,8 +142,10 @@ void BackgroundJDEditor::refreshSeed()
 void BackgroundJDEditor::paint(juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    juce::ColourGradient grad(juce::Colour(0xff0b0d12), 0, 0,
-                              juce::Colour(0xff10141f), 0, bounds.getHeight(), false);
+    juce::ColourGradient grad(juce::Colour(0xff0b1020), 0, 0,
+                              juce::Colour(0xff241543), bounds.getWidth(),
+                              bounds.getHeight(), false);
+    grad.addColour(0.45, juce::Colour(0xff16203a));
     g.setGradientFill(grad);
     g.fillAll();
     // brilho de acento no topo
@@ -146,19 +161,17 @@ void BackgroundJDEditor::resized()
     titleLabel_.setBounds(area.removeFromTop(34));
     seedLabel_.setBounds(area.removeFromTop(18));
 
-    auto buttons = area.removeFromTop(38);
-    playButton_.setBounds(buttons.removeFromLeft(120).reduced(3));
-    generateButton_.setBounds(buttons.removeFromLeft(160).reduced(3));
-    applyButton_.setBounds(buttons.removeFromLeft(190).reduced(3));
-    lockSeedButton_.setBounds(buttons.removeFromLeft(120).reduced(3));
-    exportMidiButton_.setBounds(buttons.removeFromLeft(140).reduced(3));
-    fxButton_.setBounds(buttons.removeFromLeft(80).reduced(3));
-    hyperSwitch_.setBounds(buttons.removeFromLeft(90).reduced(3));
-
-    pianoRoll_.setBounds(area.removeFromTop(150).reduced(0, 4));
-    auto toggles = area.removeFromTop(30);
+    auto buttons = area.removeFromTop(52);
+    generateButton_.setBounds(buttons.removeFromLeft(buttons.getWidth() / 2).reduced(3));
+    playButton_.setBounds(buttons.reduced(3));
+    auto row2 = area.removeFromTop(44);
+    applyButton_.setBounds(row2.removeFromLeft(row2.getWidth() * 2 / 3).reduced(3));
+    lockSeedButton_.setBounds(row2.reduced(3));
+    auto toggles = area.removeFromTop(64);
     for (auto& t : toggles_)
-        t->button.setBounds(toggles.removeFromLeft(150).reduced(3));
+        t->button.setBounds(toggles.removeFromLeft(140).reduced(3));
+    fxButton_.setBounds(toggles.removeFromLeft(70).reduced(3));
+    hyperSwitch_.setBounds(toggles.removeFromLeft(110).reduced(3));
 
     // combos em grade compacta
     std::vector<Control*> combos, knobs;
@@ -187,8 +200,11 @@ void BackgroundJDEditor::resized()
         knobs[i]->slider->setBounds(cell);
     }
 
+    auto exports = area.removeFromTop(48);
+    exportMidiButton_.setBounds(exports.removeFromLeft(exports.getWidth() / 2).reduced(3));
+    exportWavButton_.setBounds(exports.reduced(3));
     statusLabel_.setBounds(area.removeFromTop(20));
-    (void) area;
+    pianoRoll_.setBounds(area.reduced(0, 4));
 }
 
 
