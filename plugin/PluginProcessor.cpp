@@ -31,7 +31,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::creat
     addChoice("drums", "Bateria", {"Trap", "Rock", "MathRock"}, 0);
     addChoice("bass", "Baixo", {"808 trap", "Sustentado", "Groove"}, 0);
     addChoice("chords", "Acordes", {"Arpejo", "Sustentado", "Stabs"}, 0);
-    addChoice("melody", "Melodia", {juce::String::fromUTF8("Espa\xc3\xa7ada"), "Tapping", "Desligada"}, 0);
+    addChoice("melody", "Melodia", {juce::String::fromUTF8("Espa\xc3\xa7" "ada"), "Tapping", "Desligada"}, 0);
     addChoice("root", "Tom", noteNames(), 4);            // Mi
     addChoice("scale", "Escala", scaleNames(), 1);       // menor natural
     addChoice("meter", "Compasso", {"4/4", "7/8", "5/4", "6/8", "3/4"}, 0);
