@@ -179,25 +179,27 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             CheckBox cb = new CheckBox(this);
             cb.setText(layerNames[i]); cb.setTextColor(TEXT); cb.setChecked(true);
+            cb.setTextSize(12);
             layerChecks[i] = cb;
-            if (i == 3) {
-                fxCheck = new CheckBox(this);
-                fxCheck.setText("FX");
-                fxCheck.setTextColor(0xFFA78BFA);
-                fxCheck.setOnCheckedChangeListener((b, checked) -> {
-                    fxEnabled = checked;
-                    if (hyperSwitchRef != null) hyperSwitchRef.setEnabledSwitch(checked);
-                });
-                layers.addView(fxCheck);
-                BladeSwitchView hyper = new BladeSwitchView(this);
-                hyperSwitchRef = hyper;
-                hyper.setEnabledSwitch(false);
-                hyper.setListener(on -> hyperEnabled = on);
-                layers.addView(hyper);
-            }
             layers.addView(cb, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f));
         }
+        fxCheck = new CheckBox(this);
+        fxCheck.setText("FX");
+        fxCheck.setTextColor(0xFFA78BFA);
+        fxCheck.setTextSize(12);
+        fxCheck.setOnCheckedChangeListener((b, checked) -> {
+            fxEnabled = checked;
+            if (hyperSwitchRef != null) hyperSwitchRef.setEnabledSwitch(checked);
+        });
+        layers.addView(fxCheck, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f));
+        BladeSwitchView hyper = new BladeSwitchView(this);
+        hyperSwitchRef = hyper;
+        hyper.setEnabledSwitch(false);
+        hyper.setListener(on -> hyperEnabled = on);
+        layers.addView(hyper, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout r1 = row(root);
         modeSp = spinner(r1, "Modo", new String[]{"Backing (so a base)", "Full (com guitarra)"}, 0);
