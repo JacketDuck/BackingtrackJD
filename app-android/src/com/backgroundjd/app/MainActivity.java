@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     CheckBox fxCheck;
     volatile boolean fxEnabled;
     volatile boolean hyperEnabled;
+    BladeSwitchView hyperSwitchRef;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -183,9 +184,14 @@ public class MainActivity extends Activity {
                 fxCheck = new CheckBox(this);
                 fxCheck.setText("FX");
                 fxCheck.setTextColor(0xFFA78BFA);
-                fxCheck.setOnCheckedChangeListener((b, checked) -> fxEnabled = checked);
+                fxCheck.setOnCheckedChangeListener((b, checked) -> {
+                    fxEnabled = checked;
+                    if (hyperSwitchRef != null) hyperSwitchRef.setEnabledSwitch(checked);
+                });
                 layers.addView(fxCheck);
                 BladeSwitchView hyper = new BladeSwitchView(this);
+                hyperSwitchRef = hyper;
+                hyper.setEnabledSwitch(false);
                 hyper.setListener(on -> hyperEnabled = on);
                 layers.addView(hyper);
             }

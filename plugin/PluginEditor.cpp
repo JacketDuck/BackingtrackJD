@@ -83,7 +83,19 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addToggle("layerDrums", "Bateria");
     addToggle("preview", "Preview sonoro");
 
-    fxButton_.onClick = [this] { processor_.setFx(fxButton_.getToggleState()); };
+    fxButton_.onClick = [this] {
+        bool on = fxButton_.getToggleState();
+        processor_.setFx(on);
+        hyperSwitch_.setEnabled(on);
+        hyperSwitch_.setAlpha(on ? 1.0f : 0.35f);
+        if (!on && hyperSwitch_.on) {
+            hyperSwitch_.on = false;
+            processor_.setHyper(false);
+            hyperSwitch_.repaint();
+        }
+    };
+    hyperSwitch_.setEnabled(false);
+    hyperSwitch_.setAlpha(0.35f);
     hyperSwitch_.onChange = [this] (bool on) { processor_.setHyper(on); };
     addAndMakeVisible(fxButton_);
     addAndMakeVisible(hyperSwitch_);

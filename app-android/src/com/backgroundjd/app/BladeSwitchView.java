@@ -11,6 +11,7 @@ import android.view.View;
 public class BladeSwitchView extends View {
     public interface Listener { void onChange(boolean on); }
     boolean on;
+    boolean enabledSwitch;
     Listener listener;
     final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -21,6 +22,12 @@ public class BladeSwitchView extends View {
         setMinimumHeight((int) (64 * d));
     }
     public void setListener(Listener l) { listener = l; }
+    public void setEnabledSwitch(boolean e) {
+        enabledSwitch = e;
+        if (!e && on) { on = false; if (listener != null) listener.onChange(false); }
+        setAlpha(e ? 1f : 0.35f);
+        invalidate();
+    }
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -57,6 +64,7 @@ public class BladeSwitchView extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (!enabledSwitch) return false;
         if (event.getAction() == MotionEvent.ACTION_DOWN
                 || event.getAction() == MotionEvent.ACTION_MOVE) {
             boolean newOn = event.getY() < getHeight() / 2f;
