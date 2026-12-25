@@ -27,8 +27,8 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     startTimerHz(30);
 
     generateButton_.setName("primary");
-    generateButton_.onClick = [this] { processor_.generateNew(); refreshSeed(); };
-    applyButton_.onClick = [this] { processor_.regenerateSameSeed(); refreshSeed(); };
+    generateButton_.onClick = [this] { processor_.generateNew(); midiEditor_.reload(true); refreshSeed(); };
+    applyButton_.onClick = [this] { processor_.regenerateSameSeed(); midiEditor_.reload(true); refreshSeed(); };
     lockSeedButton_.onClick = [this] { processor_.setSeedLocked(lockSeedButton_.getToggleState()); };
     addAndMakeVisible(generateButton_);
     addAndMakeVisible(applyButton_);
@@ -112,7 +112,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     const char* varNames[4] = {"A", "B", "C", "D"};
     for (int i = 0; i < 4; ++i) {
         variationButtons_[i].setButtonText(varNames[i]);
-        variationButtons_[i].onClick = [this, i] { processor_.setVariation(i); refreshVariation(); };
+        variationButtons_[i].onClick = [this, i] { processor_.setVariation(i); midiEditor_.reload(true); refreshVariation(); refreshSeed(); };
         addAndMakeVisible(variationButtons_[i]);
     }
     midiLayerLabel_.setText("MIDI por camada", juce::dontSendNotification);
@@ -137,8 +137,42 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
         hyperSwitch_.on = processor_.hyperOn();
         hyperSwitch_.repaint();
     }
+    // --- Aba Editar MIDI ---
+    tabBar_.onChange = [this] (int i) { setTab(i); };
+    addAndMakeVisible(tabBar_);
+    const char* editorLayers[5] = {"Todas", "Melodia", "Acordes", "Baixo", "Bateria"};
+    for (int i = 0; i < 5; ++i) {
+        editorLayerButtons_[i].setButtonText(editorLayers[i]);
+        editorLayerButtons_[i].onClick = [this, i] {
+            midiEditor_.setLayerFilter(i - 1);
+            refreshTabs();
+        };
+        addAndMakeVisible(editorLayerButtons_[i]);
+    }
+    editorGenerateButton_.setName("primary");
+    editorGenerateButton_.onClick = [this] {
+        processor_.generateNew(); midiEditor_.reload(true); refreshSeed();
+    };
+    addAndMakeVisible(editorGenerateButton_);
+    zoomOutButton_.onClick = [this] { midiEditor_.setZoom(midiEditor_.zoom() / 2); };
+    zoomInButton_.onClick = [this] { midiEditor_.setZoom(midiEditor_.zoom() * 2); };
+    addAndMakeVisible(zoomOutButton_); addAndMakeVisible(zoomInButton_);
+    deleteNoteButton_.onClick = [this] { midiEditor_.deleteSelected(); refreshSeed(); };
+    undoButton_.onClick = [this] { midiEditor_.undo(); refreshSeed(); };
+    addAndMakeVisible(deleteNoteButton_);
+    addAndMakeVisible(undoButton_);
+    editorHintLabel_.setText(juce::String::fromUTF8(
+        "Arraste a nota pra mover (tempo e altura) \xc2\xb7 borda direita muda a dura\xc3\xa7\xc3\xa3o "
+        "\xc2\xb7 clique duplo adiciona nota \xc2\xb7 Delete apaga a selecionada"),
+        juce::dontSendNotification);
+    editorHintLabel_.setFont(juce::FontOptions().withHeight(12.0f));
+    addAndMakeVisible(editorHintLabel_);
+    midiEditor_.onEdited = [this] { refreshSeed(); };
+    addAndMakeVisible(midiEditor_);
+
     refreshVariation();
     refreshSeed();
+    setTab(0);
 
     // setSize por ultimo: garante resized() com todos os controles ja criados
     setSize(980, 980);
@@ -185,7 +219,9 @@ void BackgroundJDEditor::addToggle(const char* id, const juce::String& name)
 void BackgroundJDEditor::refreshSeed()
 {
     seedLabel_.setText("Seed: " + juce::String((juce::int64)processor_.seed())
-                       + "  (cada clique em GERAR NOVO sorteia outra)",
+                       + (processor_.isEdited()
+                              ? juce::String::fromUTF8("  \xe2\x80\xa2 editado (GERAR NOVO volta ao gerado)")
+                              : "  (cada clique em GERAR NOVO sorteia outra)"),
                        juce::dontSendNotification);
 }
 
@@ -210,6 +246,23 @@ void BackgroundJDEditor::resized()
     auto area = getLocalBounds().reduced(14);
     titleLabel_.setBounds(area.removeFromTop(34));
     seedLabel_.setBounds(area.removeFromTop(18));
+    tabBar_.setBounds(area.removeFromTop(46));
+    if (tab_ == 1) {
+        auto layerRow = area.removeFromTop(48);
+        const int lw = layerRow.getWidth() / 5;
+        for (auto& b : editorLayerButtons_) b.setBounds(layerRow.removeFromLeft(lw).reduced(3));
+        auto actionRow = area.removeFromTop(48);
+        int aw = actionRow.getWidth() / 6;
+        editorGenerateButton_.setBounds(actionRow.removeFromLeft(aw).reduced(3));
+        playButton_.setBounds(actionRow.removeFromLeft(aw).reduced(3));
+        deleteNoteButton_.setBounds(actionRow.removeFromLeft(aw).reduced(3));
+        undoButton_.setBounds(actionRow.removeFromLeft(aw).reduced(3));
+        zoomOutButton_.setBounds(actionRow.removeFromLeft(aw).reduced(3));
+        zoomInButton_.setBounds(actionRow.reduced(3));
+        editorHintLabel_.setBounds(area.removeFromTop(20));
+        midiEditor_.setBounds(area.reduced(0, 4));
+        return;
+    }
 
     auto buttons = area.removeFromTop(52);
     generateButton_.setBounds(buttons.removeFromLeft(buttons.getWidth() / 2).reduced(3));
@@ -328,6 +381,7 @@ void BackgroundJDEditor::applyPreset(int idx)
     processor_.setHyper(hyperSwitch_.on);
     hyperSwitch_.repaint();
     processor_.regenerateSameSeed();
+    midiEditor_.reload(true);
     refreshSeed();
 }
 
@@ -353,7 +407,7 @@ void PianoRoll::paint(juce::Graphics& g)
     minPitch -= 2; maxPitch += 2;
 
     const juce::Colour layerColours[4] = { bjd::accent2, bjd::accent,
-                                           juce::Colour(0xfff59e0b), juce::Colour(0xff64748b) };
+                                           juce::Colour(0xff34d399), juce::Colour(0xfff59e0b) };
     // linhas de compasso
     const int barTicks = loop.totalTicks / juce::jmax(1, loop.params.bars);
     g.setColour(bjd::panelEdge.withAlpha(0.6f));
@@ -392,4 +446,52 @@ void PianoRoll::mouseDrag(const juce::MouseEvent& e)
     auto file = processor_.writeTempMidiFile();
     juce::DragAndDropContainer::performExternalDragDropOfFiles(
         { file.getFullPathName() }, false, this);
+}
+
+void BackgroundJDEditor::setTab(int tab)
+{
+    tab_ = tab;
+    bool gen = tab == 0;
+    generateButton_.setVisible(gen);
+    applyButton_.setVisible(gen);
+    lockSeedButton_.setVisible(gen);
+    exportMidiButton_.setVisible(gen);
+    exportMp3Button_.setVisible(gen);
+    presetLabel_.setVisible(gen);
+    presetCombo_.setVisible(gen);
+    variationLabel_.setVisible(gen);
+    midiLayerLabel_.setVisible(gen);
+    stemLabel_.setVisible(gen);
+    statusLabel_.setVisible(gen);
+    pianoRoll_.setVisible(gen);
+    fxButton_.setVisible(gen);
+    hyperSwitch_.setVisible(gen);
+    for (auto& b : variationButtons_) b.setVisible(gen);
+    for (auto& b : midiLayerButtons_) b.setVisible(gen);
+    for (auto& b : stemButtons_) b.setVisible(gen);
+    for (auto& t : toggles_) t->button.setVisible(gen);
+    for (auto& c : controls_) {
+        c->label.setVisible(gen);
+        if (c->combo) c->combo->setVisible(gen);
+        if (c->slider) c->slider->setVisible(gen);
+    }
+    midiEditor_.setVisible(!gen);
+    editorGenerateButton_.setVisible(!gen);
+    zoomOutButton_.setVisible(!gen); zoomInButton_.setVisible(!gen);
+    deleteNoteButton_.setVisible(!gen);
+    undoButton_.setVisible(!gen);
+    editorHintLabel_.setVisible(!gen);
+    for (auto& b : editorLayerButtons_) b.setVisible(!gen);
+    if (!gen) midiEditor_.reload();
+    refreshTabs();
+    resized();
+    repaint();
+}
+
+void BackgroundJDEditor::refreshTabs()
+{
+    tabBar_.setSelected(tab_);
+    for (int i = 0; i < 5; ++i)
+        editorLayerButtons_[i].setName(i - 1 == midiEditor_.layerFilter() ? "primary" : "");
+    repaint();
 }

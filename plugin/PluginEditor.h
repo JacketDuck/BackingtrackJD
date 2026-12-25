@@ -1,6 +1,8 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "LookAndFeel.h"
+#include "MidiEditor.h"
+#include "TabBar.h"
 
 class PianoRoll : public juce::Component
 {
@@ -23,7 +25,14 @@ public:
     ~BackgroundJDEditor() override = default;
     void paint(juce::Graphics&) override;
     void resized() override;
-    void timerCallback() override { pianoRoll_.repaint(); }
+    void timerCallback() override
+    {
+        pianoRoll_.repaint();
+        if (tab_ == 1) midiEditor_.repaint();
+        bool on = processor_.internalPlaying();
+        playButton_.setButtonText(on ? juce::String::fromUTF8("\xe2\x8f\xb8 Parar")
+                                     : juce::String::fromUTF8("\xe2\x96\xb6 Preview"));
+    }
 
 private:
     BackgroundJDProcessor& processor_;
@@ -38,6 +47,18 @@ private:
     juce::TextButton exportMidiButton_{"Compartilhar MIDI"};
     juce::TextButton exportMp3Button_{"Compartilhar MP3"};
     juce::Label presetLabel_, variationLabel_, midiLayerLabel_, stemLabel_;
+    // Abas Gerar | Editar MIDI (identico ao Android)
+    int tab_ = 0;
+    TabBar tabBar_;
+    MidiEditor midiEditor_{processor_};
+    juce::TextButton editorLayerButtons_[5];  // Todas + 4 camadas
+    juce::TextButton deleteNoteButton_{"Apagar nota"};
+    juce::TextButton undoButton_{"Desfazer"};
+    juce::TextButton editorGenerateButton_{"GERAR NOVO"};
+    juce::TextButton zoomOutButton_{"Zoom -"}, zoomInButton_{"Zoom +"};
+    juce::Label editorHintLabel_;
+    void setTab(int tab);
+    void refreshTabs();
     juce::ComboBox presetCombo_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> presetAtt_;
     juce::TextButton variationButtons_[4];

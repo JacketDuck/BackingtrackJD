@@ -62,9 +62,12 @@ int ticksPerBar(const Parameters& p) {
     return kPpq * 4 * p.beatsPerBar / p.beatUnit;
 }
 
-void humanizeNotes(std::vector<Note>& notes, double amount, std::mt19937_64& rng) {
+void humanizeNotes(std::vector<Note>& notes, double amount, std::mt19937_64& rng,
+                   bool drums = false) {
     if (amount <= 0.0) return;
-    std::uniform_int_distribution<int> dt(-60, 60), dv(-30, 30);
+    // Bateria: groove nao pode sair da grade (max +-6 ticks); humaniza
+    // praticamente so a velocity. Melodico: +-60 ticks.
+    std::uniform_int_distribution<int> dt(drums ? -6 : -60, drums ? 6 : 60), dv(-30, 30);
     for (auto& n : notes) {
         n.startTick = std::max(0, n.startTick + (int)std::lround(dt(rng) * amount));
         n.velocity = std::clamp(n.velocity + (int)std::lround(dv(rng) * amount), 1, 127);
@@ -332,69 +335,69 @@ std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& cho
 }
 
 std::vector<Note> genDrums(const Parameters& p, std::mt19937_64& rng) {
+    // Groove de verdade: UM padrao escolhido pela seed e repetido em
+    // todos os compassos (o ouvido reconhece repeticao como groove;
+    // padrao novo a cada compasso soa aleatorio). Variacao so no
+    // ultimo compasso (fill) e no compasso de respiro.
     std::vector<Note> notes;
     const int step = kPpq / 4;
     const int barTicks = ticksPerBar(p);
     const int steps = barTicks / step;
-    std::uniform_real_distribution<double> uni(0.0, 1.0);
     auto hit = [&](int tick, int pitch, int vel) {
         Note n; n.startTick = tick; n.durationTicks = 60;
         n.pitch = pitch; n.velocity = vel; n.channel = 9;
         notes.push_back(n);
     };
+    // Bumbos ancorados: tempos fortes + sincope musical ocasional.
+    static const int kTrapKick[][5] = {
+        {0,10,-1,-1,-1}, {0,8,10,-1,-1}, {0,10,14,-1,-1},
+        {0,6,10,-1,-1}, {0,7,10,-1,-1},
+    };
+    static const int kMathKick[][5] = {
+        {0,10,-1,-1,-1}, {0,8,10,-1,-1}, {0,10,14,-1,-1},
+        {0,6,8,10,-1}, {0,7,10,-1,-1},
+    };
+    const int pat = (int)(rng() % 5);
+    const bool spaced = p.mode == Mode::Backing && p.complexity < 0.6;
     for (int bar = 0; bar < p.bars; ++bar) {
         int base = bar * barTicks;
+        bool last = bar == p.bars - 1;
+        bool breathe = (bar == 2 && p.bars >= 4);
         for (int i = 0; i < steps; ++i) {
             int t = base + i * step;
             if (p.drumStyle == DrumStyle::Trap) {
-                // Trap half-time: caixa so no tempo 3 (i=8), chimbal em
-                // semicolcheias com acentos e rolls de fusa, bumbo sincopado.
-                bool spaced = p.mode == Mode::Backing && p.complexity < 0.6;
-                bool breathe = (bar == 2 && p.bars >= 4);  // arranjo respira
                 if (breathe && i % 4 != 0 && i != 8) continue;
                 if (!spaced || i % 2 == 0) {
-                    int accent = (i % 4 == 0) ? 72 : (i % 2 == 0 ? 52 : 38);
-                    hit(t, 42, accent + (int)(rng() % 8));
+                    int accent = (i % 4 == 0) ? 74 : (i % 2 == 0 ? 54 : 40);
+                    hit(t, 42, accent);
                 }
-                if ((i == 14 || i == 15) && uni(rng) < 0.15 + p.complexity * 0.5) {
-                    hit(t + step / 2, 42, 52);  // roll
-                    if (uni(rng) < p.complexity) hit(t + step / 4, 42, 46);
+                if (i == 8) hit(t, 38, 114);              // caixa firme, tempo 3
+                if (i == 14 && last) hit(t, 46, 72);      // aberto so na virada
+                for (int k = 0; k < 5; ++k)
+                    if (kTrapKick[pat][k] == i) hit(t, 36, 114);
+                // roll/ghost: raros, so complexidade alta e ultimo compasso
+                if (last && p.complexity > 0.6 && i == 15) {
+                    hit(t + step / 2, 42, 54);
+                    hit(t + step / 4, 42, 46);
                 }
-                if (i == 8) hit(t, 38, 112);
-                if (i == 14) hit(t, 46, 70);  // chimbal aberto pre-virada
-                if ((i == 7 || i == 15) && uni(rng) < 0.12 + p.complexity * 0.4)
-                    hit(t, 38, 34);  // ghost snare
-                static const int kTrapKick[][5] = {
-                    {0,10,-1,-1,-1}, {0,7,10,-1,-1}, {0,11,14,-1,-1},
-                    {0,6,10,-1,-1}, {0,10,11,-1,-1},
-                };
-                const int* tk = kTrapKick[bar % 5];
-                for (int k = 0; k < 5; ++k) if (tk[k] == i) hit(t, 36, 114);
-                if (i == 15 && bar == p.bars - 1) hit(t, 46, 76);
                 continue;
             }
             if (p.drumStyle == DrumStyle::Rock) {
-                // Groove espacado: chimbal em colcheias, caixa nos tempos
-                // 2 e 4, bumbo enxuto. Espaco para a guitarra respirar.
-                if (i % 2 == 0) hit(t, 42, 48 + (int)(rng() % 18));
-                if (i == 4 || i == 12) hit(t, 38, 104);
-                if (i == 0 || i == 10 || (i == 7 && uni(rng) < p.complexity))
-                    hit(t, 36, 108);
+                if (i % 2 == 0) hit(t, 42, i % 4 == 0 ? 62 : 50);
+                if (i == 4 || i == 12) hit(t, 38, 106);
+                if (i == 0 || i == 10) hit(t, 36, 110);
+                if (i == 8 && pat % 2 == 0) hit(t, 36, 104);
                 continue;
             }
-            if (i % 2 == 0) hit(t, 42, 55 + (int)(rng() % 26));       // chimbal
-            if (i == 4 || i == 12) hit(t, 38, 112);                    // caixa
-            // Bumbo sincopado: padroes variam por compasso (ghost notes leves).
-            static const int kKick[][6] = {
-                {0,7,10,-1,-1,-1}, {0,6,11,-1,-1,-1}, {0,3,10,14,-1,-1},
-                {0,7,8,11,-1,-1}, {0,10,13,-1,-1,-1},
-            };
-            const int* kick = kKick[bar % 5];
-            for (int k = 0; k < 6; ++k) if (kick[k] == i) hit(t, 36, 115);
-            if ((i == 3 || i == 14) && uni(rng) < p.complexity) hit(t, 38, 45);  // ghost
-            if (i == 14 && uni(rng) < p.complexity) hit(t, 46, 80);    // chimbal aberto
+            // MathRock: chimbal em colcheias, caixa 2 e 4, bumbo do padrao
+            if (i % 2 == 0) hit(t, 42, i % 4 == 0 ? 66 : 52);
+            if (i == 4 || i == 12) hit(t, 38, 112);
+            for (int k = 0; k < 5; ++k)
+                if (kMathKick[pat][k] == i) hit(t, 36, 114);
+            if (i == 14 && last) hit(t, 46, 78);
+            if (last && p.complexity > 0.6 && i == 15) hit(t, 38, 44); // ghost final
         }
-        if (bar == p.bars - 1 && steps >= 16)  // fill final
+        if (last && steps >= 16 && p.drumStyle != DrumStyle::Trap)
             for (int i = 12; i < 16; ++i) hit(base + i * step, 38, 70 + i * 6);
     }
     return notes;
@@ -466,7 +469,7 @@ Loop generate(const Parameters& params) {
             case Layer::Bass:   t.notes = genBass(p, chords, layerRng);   break;
             case Layer::Drums:  t.notes = genDrums(p, layerRng);          break;
         }
-        humanizeNotes(t.notes, p.humanize, layerRng);
+        humanizeNotes(t.notes, p.humanize, layerRng, def.layer == Layer::Drums);
         loop.tracks.push_back(std::move(t));
     }
     return loop;

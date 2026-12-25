@@ -87,16 +87,17 @@ public class Generator {
                     case 2: t.notes = genBass(p, chords, lr); break;
                     case 3: t.notes = genDrums(p, lr); break;
                 }
-                humanize(t.notes, p.humanize, lr);
+                humanize(t.notes, p.humanize, lr, layer == 3);
             }
             loop.tracks.add(t);
         }
         return loop;
     }
-    static void humanize(List<Note> notes, double amount, Random rng) {
+    static void humanize(List<Note> notes, double amount, Random rng, boolean drums) {
         if (amount <= 0) return;
+        int range = drums ? 6 : 60; // bateria fica na grade: so velocity
         for (Note n : notes) {
-            n.start = Math.max(0, n.start + (int) Math.round((rng.nextInt(121) - 60) * amount));
+            n.start = Math.max(0, n.start + (int) Math.round((rng.nextInt(2 * range + 1) - range) * amount));
             n.vel = Math.max(1, Math.min(127, n.vel + (int) Math.round((rng.nextInt(61) - 30) * amount)));
         }
     }
@@ -235,50 +236,49 @@ public class Generator {
         return notes;
     }
     static List<Note> genDrums(Params p, Random rng) {
+        // Um padrao por loop, repetido: groove reconhecivel, nao aleatorio.
         List<Note> notes = new ArrayList<>();
         int bt = barTicks(p), step = PPQ / 4, steps = bt / step;
+        int[][] trapKick = {{0,10,-1,-1,-1},{0,8,10,-1,-1},{0,10,14,-1,-1},
+                {0,6,10,-1,-1},{0,7,10,-1,-1}};
+        int[][] mathKick = {{0,10,-1,-1,-1},{0,8,10,-1,-1},{0,10,14,-1,-1},
+                {0,6,8,10,-1},{0,7,10,-1,-1}};
+        int pat = rng.nextInt(5);
+        boolean spaced = p.mode == 0 && p.complexity < 0.6;
         for (int bar = 0; bar < p.bars; bar++) {
             int base = bar * bt;
+            boolean last = bar == p.bars - 1;
+            boolean breathe = bar == 2 && p.bars >= 4;
             for (int i = 0; i < steps; i++) {
                 int t = base + i * step;
                 if (p.drumStyle == 0) {
-                    boolean spaced = p.mode == 0 && p.complexity < 0.6;
-                    boolean breathe = bar == 2 && p.bars >= 4;
                     if (breathe && i % 4 != 0 && i != 8) continue;
                     if (!spaced || i % 2 == 0) {
-                        int accent = i % 4 == 0 ? 72 : (i % 2 == 0 ? 52 : 38);
-                        notes.add(new Note(t, 60, 42, accent + rng.nextInt(8), 9));
+                        int accent = i % 4 == 0 ? 74 : (i % 2 == 0 ? 54 : 40);
+                        notes.add(new Note(t, 60, 42, accent, 9));
                     }
-                    if ((i == 14 || i == 15) && rng.nextDouble() < 0.15 + p.complexity * 0.5) {
-                        notes.add(new Note(t + step / 2, 60, 42, 52, 9));
-                        if (rng.nextDouble() < p.complexity)
-                            notes.add(new Note(t + step / 4, 60, 42, 46, 9));
+                    if (i == 8) notes.add(new Note(t, 60, 38, 114, 9));
+                    if (i == 14 && last) notes.add(new Note(t, 60, 46, 72, 9));
+                    for (int k : trapKick[pat]) if (k == i) notes.add(new Note(t, 60, 36, 114, 9));
+                    if (last && p.complexity > 0.6 && i == 15) {
+                        notes.add(new Note(t + step / 2, 60, 42, 54, 9));
+                        notes.add(new Note(t + step / 4, 60, 42, 46, 9));
                     }
-                    if (i == 8) notes.add(new Note(t, 60, 38, 112, 9));
-                    if (i == 14) notes.add(new Note(t, 60, 46, 70, 9));
-                    if ((i == 7 || i == 15) && rng.nextDouble() < 0.12 + p.complexity * 0.4)
-                        notes.add(new Note(t, 60, 38, 34, 9));
-                    int[][] kicks = {{0,10,-1,-1,-1},{0,7,10,-1,-1},{0,11,14,-1,-1},{0,6,10,-1,-1},{0,10,11,-1,-1}};
-                    for (int k : kicks[bar % 5]) if (k == i) notes.add(new Note(t, 60, 36, 114, 9));
-                    if (i == 15 && bar == p.bars - 1) notes.add(new Note(t, 60, 46, 76, 9));
                 } else if (p.drumStyle == 1) {
-                    if (i % 2 == 0) notes.add(new Note(t, 60, 42, 48 + rng.nextInt(18), 9));
-                    if (i == 4 || i == 12) notes.add(new Note(t, 60, 38, 104, 9));
-                    if (i == 0 || i == 10 || (i == 7 && rng.nextDouble() < p.complexity))
-                        notes.add(new Note(t, 60, 36, 108, 9));
+                    if (i % 2 == 0) notes.add(new Note(t, 60, 42, i % 4 == 0 ? 62 : 50, 9));
+                    if (i == 4 || i == 12) notes.add(new Note(t, 60, 38, 106, 9));
+                    if (i == 0 || i == 10) notes.add(new Note(t, 60, 36, 110, 9));
+                    if (i == 8 && pat % 2 == 0) notes.add(new Note(t, 60, 36, 104, 9));
                 } else {
-                    if (i % 2 == 0) notes.add(new Note(t, 60, 42, 55 + rng.nextInt(26), 9));
+                    if (i % 2 == 0) notes.add(new Note(t, 60, 42, i % 4 == 0 ? 66 : 52, 9));
                     if (i == 4 || i == 12) notes.add(new Note(t, 60, 38, 112, 9));
-                    int[][] kicks = {{0,7,10,-1,-1,-1},{0,6,11,-1,-1,-1},{0,3,10,14,-1,-1},
-                            {0,7,8,11,-1,-1},{0,10,13,-1,-1,-1}};
-                    for (int k : kicks[bar % 5]) if (k == i) notes.add(new Note(t, 60, 36, 115, 9));
-                    if ((i == 3 || i == 14) && rng.nextDouble() < p.complexity)
-                        notes.add(new Note(t, 60, 38, 45, 9));
-                    if (i == 14 && rng.nextDouble() < p.complexity)
-                        notes.add(new Note(t, 60, 46, 80, 9));
+                    for (int k : mathKick[pat]) if (k == i) notes.add(new Note(t, 60, 36, 114, 9));
+                    if (i == 14 && last) notes.add(new Note(t, 60, 46, 78, 9));
+                    if (last && p.complexity > 0.6 && i == 15)
+                        notes.add(new Note(t, 60, 38, 44, 9));
                 }
             }
-            if (bar == p.bars - 1 && steps >= 16)
+            if (last && steps >= 16 && p.drumStyle != 0)
                 for (int i = 12; i < 16; i++)
                     notes.add(new Note(base + i * step, 60, 38, 70 + i * 6, 9));
         }

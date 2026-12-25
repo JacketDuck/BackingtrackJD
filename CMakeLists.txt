@@ -47,7 +47,8 @@ if(BJD_BUILD_PLUGIN)
 
     target_sources(BackgroundJDPlugin PRIVATE
         plugin/PluginProcessor.cpp
-        plugin/PluginEditor.cpp)
+        plugin/PluginEditor.cpp
+        plugin/MidiEditor.cpp)
     target_compile_definitions(BackgroundJDPlugin PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0

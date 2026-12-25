@@ -97,6 +97,14 @@ void BackgroundJDProcessor::rebuildLoop()
     std::lock_guard<std::mutex> lock(loopMutex_);
     loop_ = std::move(loop);
     lastParams_ = p;
+    edited_.store(false);  // gerar volta ao gerado, descarta edicao manual
+}
+
+void BackgroundJDProcessor::applyEditedLoop(const Loop& loop)
+{
+    std::lock_guard<std::mutex> lock(loopMutex_);
+    loop_ = loop;
+    edited_.store(true);
 }
 
 void BackgroundJDProcessor::generateNew()
@@ -143,8 +151,6 @@ void BackgroundJDProcessor::prepareToPlay(double sampleRate, int)
     sampleRate_ = sampleRate;
     voices_.assign(64, Voice{});
     loopPositionTicks_ = 0.0;
-    delayBuffer_.assign((size_t)(sampleRate * 2.0), 0.0f);
-    delayWrite_ = 0;
 }
 
 juce::File BackgroundJDProcessor::writeTempMidiFile()
@@ -173,7 +179,8 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         }
     }
     const bool internal = internalPlaying_.load();
-    if (!playing && !internal) { wasPlaying_ = false; playheadFraction_.store(0.0); return; }
+    const bool notePreview = previewNote_.load() != 0;
+    if (!playing && !internal && !notePreview) { wasPlaying_ = false; playheadFraction_.store(0.0); return; }
     if (!playing)
         bpm = apvts.getRawParameterValue("bpm")->load();
 
@@ -207,6 +214,7 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     std::vector<Hit> hits;
     double endTick = startTick + ticksPerSample * numSamples;
     for (auto& track : loop.tracks) {
+        if (!playing && !internal) break;
         for (auto& n : track.notes) {
             for (double base : {0.0, (double)loopTicks}) {
                 double t = n.startTick + base;
@@ -223,7 +231,27 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         }
     }
 
-    if (!preview) return;
+    if (!preview && !notePreview) return;
+    if (int packed = previewNote_.exchange(0)) {
+        int v = packed - 1;
+        Note pn; pn.pitch = v % 128; pn.channel = (v / 128) % 128; pn.velocity = v / 16384;
+        for (auto& voice : voices_) if (voice.env <= 0.001) {
+            voice.pitch = pn.pitch; voice.channel = pn.channel;
+            voice.freq = 440.0 * std::pow(2.0, (pn.pitch - 69) / 12.0);
+            voice.phase = 0.0; voice.env = pn.velocity / 127.0;
+            voice.string.clear(); voice.stringPos = 0;
+            if (fx_.load() && pn.channel != 9) {
+                int len = juce::jmax(2, (int)(sampleRate_ / voice.freq));
+                voice.string.resize((size_t)len);
+                double prevN = 0;
+                for (int k = 0; k < len; ++k) {
+                    double wn = noiseRng_.nextFloat() * 2.0 - 1.0;
+                    voice.string[(size_t)k] = 0.5 * (wn + prevN); prevN = wn;
+                }
+            }
+            break;
+        }
+    }
     size_t hitIdx = 0;
     std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.sample < b.sample; });
     for (int i = 0; i < numSamples; ++i) {
@@ -255,6 +283,7 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             ++hitIdx;
         }
         float sample = 0.0f;
+        float drumSample = 0.0f;
         for (auto& v : voices_) {
             if (v.env <= 0.001) continue;
             double decay = v.channel == 9 ? 0.9993 : (v.channel == 2 ? 0.99995 : 0.99985);
@@ -263,9 +292,9 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 // bateria: ruido filtrado pelo envelope; bumbo = seno grave
                 if (v.pitch == 36) {
                     v.phase += 2.0 * juce::MathConstants<double>::pi * 55.0 / sampleRate_;
-                    sample += (float)(std::sin(v.phase) * v.env * 0.9);
+                    drumSample += (float)(std::sin(v.phase) * v.env * 0.9);
                 } else {
-                    sample += (noiseRng_.nextFloat() * 2.0f - 1.0f) * (float)v.env * 0.25f;
+                    drumSample += (noiseRng_.nextFloat() * 2.0f - 1.0f) * (float)v.env * 0.25f;
                 }
             } else if (!v.string.empty()) {
                 size_t i0 = v.stringPos % v.string.size();
@@ -299,15 +328,12 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             out = (float)((ampCab_ + 0.3 * (ampCab_ - ampPres_)) * 0.95);
             ampPres_ += 0.08 * (ampCab_ - ampPres_);
         }
-        if (fx_.load() && !delayBuffer_.empty()) {
-            const size_t delaySamples = (size_t)juce::jlimit(1.0, (double)delayBuffer_.size() - 1,
-                sampleRate_ * 60.0 / bpm * 0.75);  // colcheia pontuada
-            size_t readPos = (delayWrite_ + delayBuffer_.size() - delaySamples) % delayBuffer_.size();
-            float delayed = delayBuffer_[readPos];
-            delayBuffer_[delayWrite_] = out + delayed * 0.35f;
-            delayWrite_ = (delayWrite_ + 1) % delayBuffer_.size();
-            out += delayed * 0.3f;
-        }
+        // Bateria fora do amp, com ganho compensado: corda/amp sobem o
+        // melodico, entao bateria sobe junto e melodico recua um pouco.
+        float drumGain = 1.0f, melTrim = 1.0f;
+        if (fx_.load() && hyper_.load()) { drumGain = 2.2f; melTrim = 0.45f; }
+        else if (fx_.load())             { drumGain = 1.8f; melTrim = 0.85f; }
+        out = std::tanh((out * melTrim + drumSample * drumGain) * 1.15f) * 0.92f;
         left[i] = right[i] = juce::jlimit(-0.95f, 0.95f, out);
     }
 }
@@ -325,6 +351,20 @@ void BackgroundJDProcessor::getStateInformation(juce::MemoryBlock& destData)
     state.setProperty("variation", variation_.load(), nullptr);
     state.setProperty("fx", fx_.load(), nullptr);
     state.setProperty("hyper", hyper_.load(), nullptr);
+    state.setProperty("edited", edited_.load(), nullptr);
+    if (edited_.load()) {
+        // notas editadas: camada,inicio,duracao,pitch,velocity,canal,bend por linha
+        juce::String notes;
+        auto loop = currentLoop();
+        for (auto& t : loop.tracks)
+            for (auto& n : t.notes)
+                notes += juce::String((int)t.layer) + "," + juce::String(n.startTick) + ","
+                       + juce::String(n.durationTicks) + "," + juce::String(n.pitch) + ","
+                       + juce::String(n.velocity) + "," + juce::String(n.channel) + ","
+                       + juce::String(n.bendSemitones) + "\n";
+        state.setProperty("editedNotes", notes, nullptr);
+        state.setProperty("editedTotalTicks", loop.totalTicks, nullptr);
+    }
     juce::MemoryOutputStream stream(destData, true);
     state.writeToStream(stream);
 }
@@ -341,6 +381,31 @@ void BackgroundJDProcessor::setStateInformation(const void* data, int sizeInByte
         fx_.store((bool)state.getProperty("fx", false));
         hyper_.store(fx_.load() && (bool)state.getProperty("hyper", false));
         rebuildLoop();
+        if ((bool)state.getProperty("edited", false)) {
+            Loop loop = currentLoop();
+            for (auto& t : loop.tracks) t.notes.clear();
+            auto lines = juce::StringArray::fromLines(state.getProperty("editedNotes", "").toString());
+            static const char* names[4] = {"Melodia", "Acordes", "Baixo", "Bateria"};
+            for (auto& line : lines) {
+                auto f = juce::StringArray::fromTokens(line, ",", "");
+                if (f.size() != 7) continue;
+                int layer = juce::jlimit(0, 3, f[0].getIntValue());
+                Track* track = nullptr;
+                for (auto& t : loop.tracks) if ((int)t.layer == layer) track = &t;
+                if (track == nullptr) {
+                    Track t; t.name = names[layer]; t.layer = (Layer)layer;
+                    loop.tracks.push_back(std::move(t));
+                    track = &loop.tracks.back();
+                }
+                Note n;
+                n.startTick = f[1].getIntValue(); n.durationTicks = f[2].getIntValue();
+                n.pitch = f[3].getIntValue(); n.velocity = f[4].getIntValue();
+                n.channel = f[5].getIntValue(); n.bendSemitones = f[6].getIntValue();
+                track->notes.push_back(n);
+            }
+            loop.totalTicks = (int)state.getProperty("editedTotalTicks", loop.totalTicks);
+            applyEditedLoop(loop);
+        }
     }
 }
 

@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
     KnobView bassOctKnob, chordOctKnob, melodyOctKnob, complexityKnob, boostKnob, humanizeKnob;
     SeekBar progressBar;
     volatile Generator.Loop liveLoop;
-    Button playButton;
+    Button playButton, editorPlayButton;
     volatile boolean playing = false;
     Thread audioThread;
     AudioTrack audioTrack;
@@ -65,6 +65,13 @@ public class MainActivity extends Activity {
     volatile boolean hyperEnabled;
     double ampHp, ampPre, ampPost, ampCab, ampPres;
     BladeSwitchView hyperSwitchRef;
+    // Aba Editar MIDI (identico ao plugin)
+    boolean edited = false;
+    int currentTab = 0;
+    TabsView tabsView;
+    Button[] editorLayerButtons = new Button[5];
+    LinearLayout genContainer, editorContainer;
+    MidiEditorView midiEditor;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -158,11 +165,28 @@ public class MainActivity extends Activity {
         seedLabel = label("", 12, MUTED, false);
         root.addView(seedLabel);
 
+        tabsView = new TabsView(this);
+        tabsView.setListener(this::setTab);
+        LinearLayout.LayoutParams tabsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        tabsLp.setMargins(0, dp(6), 0, 0);
+        tabsView.setLayoutParams(tabsLp);
+        root.addView(tabsView);
+        genContainer = new LinearLayout(this);
+        genContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(genContainer);
+        editorContainer = new LinearLayout(this);
+        editorContainer.setOrientation(LinearLayout.VERTICAL);
+        editorContainer.setVisibility(View.GONE);
+        root.addView(editorContainer);
+        LinearLayout outerRoot = root;
+        root = genContainer; // tudo abaixo e a tela Gerar, intacta
+
         LinearLayout buttons = row(root);
         Button generate = button("GERAR NOVO", true);
         generate.setOnClickListener(v -> {
             if (!seedLocked) params.seed = secureRandom.nextLong();
-            regenerate();
+            regenerate(true);
         });
         buttons.addView(generate);
         playButton = button("▶ Tocar", false);
@@ -171,7 +195,7 @@ public class MainActivity extends Activity {
 
         LinearLayout buttons2 = row(root);
         Button apply = button("Aplicar na mesma seed", false);
-        apply.setOnClickListener(v -> regenerate());
+        apply.setOnClickListener(v -> regenerate(true));
         buttons2.addView(apply);
         lockCheck = new CheckBox(this);
         lockCheck.setText("Travar seed"); lockCheck.setTextColor(TEXT);
@@ -219,7 +243,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             final int vi = i;
             Button vb = button(varNames[i], i == variation);
-            vb.setOnClickListener(v -> { variation = vi; refreshVariation(); regenerate(); });
+            vb.setOnClickListener(v -> { variation = vi; refreshVariation(); regenerate(true); });
             variationButtons[i] = vb;
             varRow.addView(vb);
         }
@@ -311,6 +335,57 @@ public class MainActivity extends Activity {
         progressBar.setEnabled(false);
         root.addView(progressBar);
 
+        // --- Aba Editar MIDI ---
+        LinearLayout layerRow = row(editorContainer);
+        String[] editorLayers = {"Todas", "Melodia", "Acordes", "Baixo", "Bateria"};
+        for (int i = 0; i < 5; i++) {
+            final int li = i;
+            Button b = button(editorLayers[i], i == 0);
+            b.setTextSize(12);
+            b.setOnClickListener(v -> { midiEditor.setLayerFilter(li - 1); refreshTabs(); });
+            editorLayerButtons[i] = b;
+            layerRow.addView(b);
+        }
+        LinearLayout actionRow = row(editorContainer);
+        Button editorGenerate = button("GERAR NOVO", true);
+        editorGenerate.setOnClickListener(v -> {
+            if (!seedLocked) params.seed = secureRandom.nextLong();
+            regenerate(true);
+        });
+        actionRow.addView(editorGenerate);
+        editorPlayButton = button("▶ Tocar", false);
+        editorPlayButton.setOnClickListener(v -> togglePlay());
+        actionRow.addView(editorPlayButton);
+        Button deleteBtn = button("Apagar nota", false);
+        deleteBtn.setOnClickListener(v -> midiEditor.deleteSelected());
+        actionRow.addView(deleteBtn);
+        Button undoBtn = button("Desfazer", false);
+        undoBtn.setOnClickListener(v -> midiEditor.undo());
+        actionRow.addView(undoBtn);
+        Button zoomOut = button("Zoom -", false);
+        zoomOut.setOnClickListener(v -> midiEditor.setZoom(midiEditor.zoom / 2));
+        actionRow.addView(zoomOut);
+        Button zoomIn = button("Zoom +", false);
+        zoomIn.setOnClickListener(v -> midiEditor.setZoom(midiEditor.zoom * 2));
+        actionRow.addView(zoomIn);
+        editorContainer.addView(label("Arraste a nota pra mover (tempo e altura) · borda direita "
+                + "muda a duracao · toque duplo adiciona nota", 12, MUTED, false));
+        midiEditor = new MidiEditorView(this);
+        midiEditor.listener = new MidiEditorView.Listener() {
+            public void onEdited(Generator.Loop editedLoop) {
+                edited = true;
+                loop = editedLoop;
+                liveLoop = MidiEditorView.copyLoop(editedLoop);
+                pianoRoll.setLoop(loop);
+                refreshSeedLabel();
+                statusLabel.setText("Loop editado manualmente.");
+            }
+            public void onPreviewNote(int pitch, int channel, int velocity) {
+                playPreviewNote(pitch, channel, velocity);
+            }
+        };
+        editorContainer.addView(midiEditor);
+
         setContentView(scroll);
         attachLiveListeners();
     }
@@ -355,7 +430,7 @@ public class MainActivity extends Activity {
         fxCheck.setChecked((Boolean) pr[9]);
         if (hyperSwitchRef != null) hyperSwitchRef.setOn((Boolean) pr[9] && (Boolean) pr[10]);
         applyingPreset = false;
-        regenerate();
+        regenerate(true);
     }
 
     void attachLiveListeners() {
@@ -408,11 +483,52 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) params.layers[i] = layerChecks[i].isChecked();
     }
 
-    void regenerate() {
+    void refreshSeedLabel() {
+        seedLabel.setText("Seed: " + params.seed + (edited
+                ? "  • editado (GERAR NOVO volta ao gerado)"
+                : "  (cada GERAR NOVO sorteia outra)"));
+    }
+    void setTab(int tab) {
+        currentTab = tab;
+        genContainer.setVisibility(tab == 0 ? View.VISIBLE : View.GONE);
+        editorContainer.setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
+        if (tab == 1 && loop != null) midiEditor.setLoop(loop);
+        refreshTabs();
+    }
+    void refreshTabs() {
+        if (tabsView != null) tabsView.setSelected(currentTab);
+        for (int i = 0; i < 5; i++)
+            if (editorLayerButtons[i] != null)
+                styleTabButton(editorLayerButtons[i], midiEditor != null && i - 1 == midiEditor.layerFilter);
+    }
+    void styleTabButton(Button b, boolean active) {
+        if (b == null) return;
+        if (active) {
+            GradientDrawable g = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT, new int[]{ACCENT, ACCENT2});
+            g.setCornerRadius(24f);
+            b.setBackground(g); b.setTextColor(BG);
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+        } else {
+            b.setBackground(rounded(PANEL, EDGE)); b.setTextColor(TEXT);
+            b.setTypeface(Typeface.DEFAULT);
+        }
+    }
+
+    void regenerate() { regenerate(false); }
+    void regenerate(boolean force) {
         if (modeSp != null) readParams();
+        if (edited && !force) {
+            // nao regenera por cima da edicao manual
+            if (loop != null) { loop.params.bpm = params.bpm; liveLoop = MidiEditorView.copyLoop(loop); }
+            refreshSeedLabel();
+            return;
+        }
+        edited = false;
         loop = Generator.generate(params);
         liveLoop = loop;
-        seedLabel.setText("Seed: " + params.seed + "  (cada GERAR NOVO sorteia outra)");
+        if (midiEditor != null) { midiEditor.undoStack.clear(); midiEditor.setLoop(loop); }
+        refreshSeedLabel();
         if (pianoRoll != null) pianoRoll.setLoop(loop);
         int notes = 0;
         for (Generator.Track t : loop.tracks) notes += t.notes.size();
@@ -443,15 +559,15 @@ public class MainActivity extends Activity {
         else startAudio();
     }
     void startAudio() {
-        regenerate();
+        regenerate(); // com edicao manual, mantem o loop editado
         playing = true;
-        playButton.setText("■ Parar");
+        playButton.setText("■ Parar"); if (editorPlayButton != null) editorPlayButton.setText("■ Parar");
         audioThread = new Thread(() -> renderLoop());
         audioThread.start();
     }
     void stopAudio() {
         playing = false;
-        playButton.setText("▶ Tocar");
+        playButton.setText("▶ Tocar"); if (editorPlayButton != null) editorPlayButton.setText("▶ Tocar");
         if (audioTrack != null) {
             try { audioTrack.pause(); audioTrack.flush(); audioTrack.release(); }
             catch (Exception ignored) {}
@@ -463,6 +579,67 @@ public class MainActivity extends Activity {
         if (playing) stopAudio();
     }
 
+    // Preview audivel de uma nota do editor, com FX/HYPER se ligados
+    void playPreviewNote(int pitch, int channel, int velocity) {
+        new Thread(() -> {
+            int sr = 44100, total = sr * 7 / 10;
+            short[] pcm = new short[total];
+            double freq = 440.0 * Math.pow(2.0, (pitch - 69) / 12.0);
+            java.util.Random noise = new java.util.Random(7);
+            double[] string = null; int spos = 0;
+            if (fxEnabled && channel != 9) {
+                int len = Math.max(2, (int) (sr / freq));
+                string = new double[len]; double prev = 0;
+                for (int k = 0; k < len; k++) {
+                    double wn = noise.nextFloat() * 2 - 1;
+                    string[k] = 0.5 * (wn + prev); prev = wn;
+                }
+            }
+            double hp = 0, pre = 0, post = 0, cab = 0, pres = 0, phase = 0;
+            for (int i = 0; i < total; i++) {
+                double env = velocity / 127.0 * Math.exp(-i / (sr * 0.35));
+                double v;
+                if (channel == 9) {
+                    v = pitch == 36 ? Math.sin(2 * Math.PI * 55.0 * i / sr) * 0.8
+                                    : (noise.nextFloat() * 2 - 1) * 0.35;
+                    v *= env;
+                } else if (string != null) {
+                    int i0 = spos % string.length, i1 = (spos + 1) % string.length;
+                    double cur = string[i0];
+                    string[i0] = (channel == 2 ? 0.998 : 0.996) * 0.5 * (cur + string[i1]);
+                    spos++;
+                    v = cur * env * (channel == 2 ? 0.8 : 0.65);
+                } else {
+                    phase += 2 * Math.PI * freq / sr;
+                    v = (Math.sin(phase) + 0.3 * Math.sin(2 * phase)) * env * 0.4;
+                }
+                if (hyperEnabled && fxEnabled && channel != 9) {
+                    hp += 0.013 * (v - hp);
+                    pre += 0.45 * ((v - hp) - pre);
+                    double x = Math.tanh(Math.tanh(pre * 14.0) * 2.2);
+                    post += 0.35 * (x - post); cab += 0.5 * (post - cab);
+                    v = (cab + 0.3 * (cab - pres)) * 0.9;
+                    pres += 0.08 * (cab - pres);
+                }
+                pcm[i] = (short) (Math.max(-0.95, Math.min(0.95, v)) * 32767);
+            }
+            try {
+                AudioTrack track = new AudioTrack.Builder()
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(sr)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                        .setBufferSizeInBytes(pcm.length * 2)
+                        .setTransferMode(AudioTrack.MODE_STATIC).build();
+                track.write(pcm, 0, pcm.length);
+                track.play();
+                Thread.sleep(800);
+                track.release();
+            } catch (Exception ignored) {}
+        }).start();
+    }
     void renderLoop() {
         Generator.Loop current = liveLoop;
         int sampleRate = 44100;
@@ -486,15 +663,10 @@ public class MainActivity extends Activity {
         Voice[] voices = new Voice[64];
         for (int i = 0; i < voices.length; i++) voices[i] = new Voice();
         java.util.Random noise = new java.util.Random(42);
-        double[] delayBuf = new double[sampleRate];
-        double[] verbBuf = new double[sampleRate / 2];
-        int[] fxPos = {0};
         short[] chunk = new short[1024];
 
         while (playing) {
             if (liveLoop != current) {
-                java.util.Arrays.fill(delayBuf, 0);
-                java.util.Arrays.fill(verbBuf, 0);
                 for (Voice v : voices) v.env = 0;
             }
             current = liveLoop;  // alteracoes ao vivo entram no proximo loop
@@ -572,9 +744,6 @@ public class MainActivity extends Activity {
                             sample += tone;
                         }
                     }
-                    int delayLen = (int) (sampleRate * 60.0 / current.params.bpm * 0.75);
-                    double delayed = delayBuf[(fxPos[0] - delayLen + delayBuf.length) % delayBuf.length];
-                    double verb = verbBuf[(fxPos[0] - 6615 + verbBuf.length) % verbBuf.length];
                     double dry = sample;
                     if (hyperEnabled && fxEnabled) {
                         // amp de verdade sobre a corda: HP -> LP pre -> drive
@@ -589,11 +758,11 @@ public class MainActivity extends Activity {
                         dry = (ampCab + 0.3 * (ampCab - ampPres)) * 0.95;
                         ampPres += 0.08 * (ampCab - ampPres);
                     }
-                    double wet = dry + delayed * 0.32 + verb * 0.22;
-                    delayBuf[fxPos[0] % delayBuf.length] = dry + delayed * 0.38;
-                    verbBuf[fxPos[0] % verbBuf.length] = dry * 0.6 + verb * 0.55;
-                    fxPos[0]++;
-                    sample = Math.tanh((wet + drumSample) * 1.15) * 0.92;
+                    // Bateria fora do amp, ganho compensado igual ao plugin
+                    double drumGain = 1.0, melTrim = 1.0;
+                    if (fxEnabled && hyperEnabled) { drumGain = 3.6; melTrim = 0.45; }
+                    else if (fxEnabled)           { drumGain = 2.9; melTrim = 0.85; }
+                    sample = Math.tanh((dry * melTrim + drumSample * drumGain) * 1.15) * 0.92;
                     chunk[i] = (short) (sample * 32767);
                 }
                 if (audioTrack != null) audioTrack.write(chunk, 0, count);
@@ -601,6 +770,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (progressBar != null) progressBar.setProgress((int) (fraction * 1000));
                     if (pianoRoll != null) pianoRoll.setPlayhead(fraction);
+                    if (midiEditor != null) midiEditor.setPlayhead(fraction);
                 });
             }
         }
@@ -638,10 +808,6 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        // delay pontuado + reverb (so no bus melodico simplificado)
-        int delayLen = (int) (sr * 60.0 / current.params.bpm * 0.75);
-        for (int i = delayLen; layer != 3 && i < total; i++)
-            mix[i] += mix[i - delayLen] * 0.18;
         short[] pcm = new short[total];
         for (int i = 0; i < total; i++)
             pcm[i] = (short) (Math.tanh(mix[i] * 1.15) * 0.92 * 32767);
