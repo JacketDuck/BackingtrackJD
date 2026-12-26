@@ -16,17 +16,82 @@ private:
     bool dragging_ = false;
 };
 
+
+// Aba Sobre: mesmo conteudo do Android, fundo navy->violeta do editor.
+class AboutView : public juce::Component
+{
+public:
+    AboutView()
+    {
+        link_.setButtonText("github.com/JacketDuck/BackingtrackJD");
+        link_.setURL(juce::URL("https://github.com/JacketDuck/BackingtrackJD"));
+        link_.setColour(juce::HyperlinkButton::textColourId, bjd::accent);
+        link_.setJustificationType(juce::Justification::centredLeft);
+        addAndMakeVisible(link_);
+    }
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(28, 24);
+        area.removeFromTop(126);           // titulo/descricao/versao/credito
+        link_.setBounds(area.removeFromTop(26).withWidth(420));
+    }
+    void paint(juce::Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat();
+        g.setColour(bjd::panel.withAlpha(0.72f));
+        g.fillRoundedRectangle(bounds.reduced(1.0f), 12.0f);
+        g.setColour(bjd::panelEdge);
+        g.drawRoundedRectangle(bounds.reduced(1.0f), 12.0f, 1.0f);
+        auto area = getLocalBounds().reduced(28, 24);
+        auto line = [&] (const juce::String& s, float h, juce::Colour c,
+                         bool bold = false, int height = 26)
+        {
+            g.setColour(c);
+            g.setFont(juce::FontOptions().withHeight(h)
+                          .withStyle(bold ? "Bold" : "Regular"));
+            g.drawText(s, area.removeFromTop(height),
+                       juce::Justification::centredLeft, true);
+        };
+        line("JD Backing", 34.0f, bjd::text, true, 44);
+        line(juce::String::fromUTF8("Gerador procedural de backing tracks MIDI em math rock moderno + trap."),
+             16.0f, bjd::text, false, 30);
+        line(juce::String::fromUTF8("Vers\xc3\xa3o 0.2.0 \xc2\xb7 Licen\xc3\xa7" "a GPLv3 (open source)"),
+             14.0f, bjd::muted);
+        line("por Jacket Duck", 14.0f, bjd::muted);
+        area.removeFromTop(26 + 18);       // link (componente) + respiro
+        line("Recursos", 18.0f, bjd::accent, true, 32);
+        const char* feats[] = {
+            "Seed aleat\xc3\xb3ria de 64 bits a cada gera\xc3\xa7\xc3\xa3o (com trava de seed)",
+            "Camadas e estilos independentes: melodia, acordes, baixo e bateria",
+            "Presets de estilo e varia\xc3\xa7\xc3\xb5" "es A\xe2\x80\x93" "D na mesma seed",
+            "Editor MIDI: mover, redimensionar, adicionar e apagar notas",
+            "Exporta\xc3\xa7\xc3\xa3o MIDI e MP3, completa e por camada (stems)",
+            "FX: corda f\xc3\xadsica Karplus-Strong criada do zero",
+            "HYPER: a corda do FX num amp de alto ganho estilo Marshall",
+            "Grooves: Trap, Rock, Math rock, Bossa math, Funk, Drill e Lo-fi",
+            "Detec\xc3\xa7\xc3\xa3o de tom pela entrada de \xc3\xa1udio",
+        };
+        for (auto* f : feats)
+            line(juce::String::fromUTF8("\xe2\x80\xa2  ") + juce::String::fromUTF8(f),
+                 15.0f, bjd::text, false, 30);
+    }
+private:
+    juce::HyperlinkButton link_;
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AboutView)
+};
+
 class BackgroundJDEditor : public juce::AudioProcessorEditor,
                            public juce::DragAndDropContainer,
                            private juce::Timer
 {
 public:
     explicit BackgroundJDEditor(BackgroundJDProcessor& p);
-    ~BackgroundJDEditor() override = default;
+    ~BackgroundJDEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
     void timerCallback() override
     {
+        pollKeyCapture();
         pianoRoll_.repaint();
         if (tab_ == 1) midiEditor_.repaint();
         bool on = processor_.internalPlaying();
@@ -44,13 +109,27 @@ private:
     juce::TextButton generateButton_{"GERAR NOVO"};
     juce::TextButton applyButton_{"Aplicar na mesma seed"};
     juce::ToggleButton lockSeedButton_{"Travar seed"};
-    juce::TextButton exportMidiButton_{"Compartilhar MIDI"};
-    juce::TextButton exportMp3Button_{"Compartilhar MP3"};
-    juce::Label presetLabel_, variationLabel_, midiLayerLabel_, stemLabel_;
-    // Abas Gerar | Editar MIDI (identico ao Android)
+    // Exportacao numa linha so: camada + formato + botao
+    juce::Label exportLabel_;
+    juce::ComboBox exportLayerCombo_, exportFormatCombo_;
+    juce::TextButton exportButton_{"Exportar"};
+    // Knobs avancados (oitavas + bass boost) dobrados atras deste botao
+    juce::TextButton advancedButton_;
+    bool advancedExpanded_ = false;
+    // Deteccao de tom pela entrada de audio
+    juce::Label detectLabel_;
+    juce::TextButton detectButton_{"Detectar tom"};
+    bool listening_ = false;          // captura em andamento
+    bool captureStopping_ = false;    // timeout: esperando o audio soltar
+    juce::int64 captureStartMs_ = 0;
+    juce::int64 captureStopMs_ = 0;
+    bool previewWasPlaying_ = false;  // preview pausado durante a escuta
+    juce::Label presetLabel_, variationLabel_;
+    // Abas Gerar | Editar MIDI | Sobre (identico ao Android)
     int tab_ = 0;
     TabBar tabBar_;
     MidiEditor midiEditor_{processor_};
+    AboutView aboutView_;
     juce::TextButton editorLayerButtons_[5];  // Todas + 4 camadas
     juce::TextButton deleteNoteButton_{"Apagar nota"};
     juce::TextButton undoButton_{"Desfazer"};
@@ -62,11 +141,13 @@ private:
     juce::ComboBox presetCombo_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> presetAtt_;
     juce::TextButton variationButtons_[4];
-    juce::TextButton midiLayerButtons_[4];
-    juce::TextButton stemButtons_[4];
     void applyPreset(int idx);
     void refreshVariation();
-    void exportLayer(bool midi, int layer);
+    void exportLayer(bool midi, int layer);   // layer -1 = completo
+    void refreshAdvanced();                   // visibilidade/texto do Avancado
+    void startKeyDetect();
+    void pollKeyCapture();
+    void finishKeyDetect();
     juce::ToggleButton fxButton_{"FX"};
     struct BladeSwitch : juce::Component {
         bool on = false;
@@ -103,6 +184,7 @@ private:
     } hyperSwitch_;
 
     struct Control {
+        juce::String id;
         juce::Label label;
         std::unique_ptr<juce::ComboBox> combo;
         std::unique_ptr<juce::Slider> slider;

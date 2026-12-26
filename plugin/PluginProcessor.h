@@ -6,7 +6,7 @@
 #include <mutex>
 #include <random>
 
-// Background JD — casca VST3 (Fase 1).
+// JD Backing — casca VST3 (Fase 1).
 // Toda a regra musical mora no nucleo (core/); aqui so transporte,
 // preview simples, saida MIDI e estado.
 class BackgroundJDProcessor : public juce::AudioProcessor,
@@ -24,7 +24,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Background JD"; }
+    const juce::String getName() const override { return "JD Backing"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
@@ -66,6 +66,21 @@ public:
     void previewNote(int pitch, int channel, int velocity)
     { previewNote_.store(1 + pitch + channel * 128 + velocity * 16384); }
 
+    // --- Captura da entrada p/ deteccao de tom (editor comanda, audio copia) ---
+    // Buffer pre-alocado (prepareToPlay/construtor); processBlock so copia
+    // amostras e atualiza atomicos, sem alocacao nem lock no thread de audio.
+    void startKeyCapture();             // zera posicao/pico e liga a captura (~4 s)
+    void stopKeyCapture() { captureActive_.store(false); }
+    bool keyCaptureActive() const { return captureActive_.load(); }
+    bool keyCaptureFinished() const { return captureFinished_.load(); }
+    float keyCapturePeak() const { return capturePeak_.load(); }
+    double captureSampleRate() const { return sampleRate_; }
+    // Chamado pelo editor (message thread) depois da captura parar/terminar:
+    // copia as amostras capturadas (mono, mix dos canais de entrada).
+    std::vector<float> capturedSamples() const;
+
+    static constexpr double kCaptureSeconds = 4.0;
+
     juce::AudioProcessorValueTreeState apvts;
 
 private:
@@ -98,6 +113,14 @@ private:
     backgroundjd::Parameters lastParams_;
 
     double sampleRate_ = 44100.0;
+    // Captura de entrada: escrito so pelo thread de audio enquanto ativa,
+    // lido pelo editor depois de captureActive_ cair (fim natural ou stop).
+    std::vector<float> captureBuffer_;
+    std::atomic<bool> captureActive_{false};
+    std::atomic<bool> captureFinished_{false};
+    std::atomic<int> capturePos_{0};
+    std::atomic<int> captureTarget_{0};
+    std::atomic<float> capturePeak_{0.0f};
     double loopPositionTicks_ = 0.0;    // posicao interna quando DAW parada
     bool wasPlaying_ = false;
 

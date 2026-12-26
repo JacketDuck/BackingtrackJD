@@ -7,7 +7,7 @@ BUILD_TOOLS="$SDK_ROOT/build-tools/34.0.0"
 ANDROID_JAR="$SDK_ROOT/platforms/android-34/android.jar"
 BUILD_DIR="$PROJECT_DIR/build"
 OUTPUT_DIR="$HOME/workspace/your_files"
-OUTPUT_APK="$OUTPUT_DIR/BackgroundJD.apk"
+OUTPUT_APK="$OUTPUT_DIR/JDBacking.apk"
 KEYSTORE="$PROJECT_DIR/debug.keystore"
 
 rm -rf "$BUILD_DIR"

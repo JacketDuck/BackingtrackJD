@@ -1,4 +1,4 @@
-# Documento de Requisitos — Background JD
+# Documento de Requisitos — JD Backing
 
 Versão: 0.2 — 2026-12-23
 Status: aprovado pelo Wesley; núcleo de geração implementado e validado
@@ -22,7 +22,7 @@ Perfil de estilo buscado (geração original, sem copiar material existente):
 
 ## 2. Decisões fechadas (2026-12-23)
 
-- Nome: **Background JD**.
+- Nome: **JD Backing**.
 - Geração **procedural** com teoria musical; IA só como fase futura opcional.
 - Tudo **gratuito/open source**, licença **GPLv3** (exigência do JUCE gratuito).
 - Stack: **JUCE (C++17)**, CMake, GitHub desde o início (Wesley prepara o

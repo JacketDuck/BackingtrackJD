@@ -20,7 +20,7 @@ import android.view.View;
 public class TabsView extends View {
     public interface Listener { void onChange(int index); }
 
-    private static final String[] LABELS = {"Gerar", "Editar MIDI"};
+    private static final String[] LABELS = {"Gerar", "Editar MIDI", "Sobre"};
     private static final int BAR = 0xFF070B16;
     private static final int EDGE = 0xFF232A3A;
     private static final int ACCENT = 0xFF22D3EE, ACCENT2 = 0xFFA78BFA;
@@ -35,7 +35,7 @@ public class TabsView extends View {
     public TabsView(Context context) {
         super(context);
         d = getResources().getDisplayMetrics().density;
-        setContentDescription("Abas: Gerar, Editar MIDI");
+        setContentDescription("Abas: Gerar, Editar MIDI, Sobre");
     }
 
     public void setListener(Listener l) { listener = l; }
@@ -50,16 +50,15 @@ public class TabsView extends View {
 
     private RectF tabRect(int i) {
         float w = getWidth(), h = getHeight();
-        float tabW = Math.min((w - 16 * d) / 2f, 272 * d);
+        float tabW = Math.min((w - 16 * d) / 3f, 272 * d);
         float x = 8 * d + i * (tabW - 6 * d);   // leve sobreposicao do flare
         return new RectF(x, 6 * d, x + tabW, h);
     }
 
     private int tabAt(float x, float y) {
-        for (int pass = 0; pass < 2; pass++) {
-            int i = pass == 0 ? selected : 1 - selected;
-            if (tabRect(i).contains(x, y)) return i;
-        }
+        if (tabRect(selected).contains(x, y)) return selected;
+        for (int i = 0; i < 3; i++)
+            if (i != selected && tabRect(i).contains(x, y)) return i;
         return -1;
     }
 
@@ -94,7 +93,7 @@ public class TabsView extends View {
         paint.setAlpha(255);
 
         for (int pass = 0; pass < 2; pass++)
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 3; i++)
                 if ((i == selected) == (pass == 1))
                     drawTab(canvas, i);
     }

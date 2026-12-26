@@ -1,4 +1,17 @@
 #include "PluginEditor.h"
+#include "backgroundjd/KeyDetect.h"
+#include <cmath>
+
+BackgroundJDEditor::~BackgroundJDEditor()
+{
+    // Fechar a janela no meio da escuta nao deixa captura/preview presos.
+    if (listening_) {
+        processor_.stopKeyCapture();
+        if (previewWasPlaying_)
+            processor_.setInternalPlaying(true);
+    }
+    setLookAndFeel(nullptr);
+}
 
 BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     : AudioProcessorEditor(&p), processor_(p)
@@ -6,7 +19,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     setLookAndFeel(&lookAndFeel_);
     setResizable(true, true);
 
-    titleLabel_.setText("Background JD", juce::dontSendNotification);
+    titleLabel_.setText("JD Backing", juce::dontSendNotification);
     titleLabel_.setFont(juce::FontOptions().withHeight(30.0f).withStyle("Bold"));
     addAndMakeVisible(titleLabel_);
 
@@ -34,32 +47,35 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addAndMakeVisible(applyButton_);
     addAndMakeVisible(lockSeedButton_);
 
-    exportMidiButton_.onClick = [this] {
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Exportar MIDI", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.mid");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode,
-            [this, chooser](const juce::FileChooser& fc) {
-                auto file = fc.getResult();
-                if (file != juce::File())
-                    statusLabel_.setText(processor_.exportMidiToFile(file.withFileExtension("mid")),
-                                         juce::dontSendNotification);
-            });
+    // Exportacao simplificada: camada + formato + Exportar (uma linha)
+    exportLabel_.setText("Exportar", juce::dontSendNotification);
+    addAndMakeVisible(exportLabel_);
+    exportLayerCombo_.addItemList({"Completo", "Melodia", "Acordes", "Baixo", "Bateria"}, 1);
+    exportLayerCombo_.setSelectedItemIndex(0, juce::dontSendNotification);
+    addAndMakeVisible(exportLayerCombo_);
+    exportFormatCombo_.addItemList({"MIDI", "MP3"}, 1);
+    exportFormatCombo_.setSelectedItemIndex(0, juce::dontSendNotification);
+    addAndMakeVisible(exportFormatCombo_);
+    exportButton_.setName("primary");
+    exportButton_.onClick = [this] {
+        const bool midi = exportFormatCombo_.getSelectedItemIndex() == 0;
+        const int layer = exportLayerCombo_.getSelectedItemIndex() - 1;  // -1 completo
+        exportLayer(midi, layer);
     };
-    addAndMakeVisible(exportMidiButton_);
-    exportMp3Button_.onClick = [this] {
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Exportar MP3", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-            "*.mp3");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode,
-            [this, chooser](const juce::FileChooser& fc) {
-                auto file = fc.getResult();
-                if (file != juce::File())
-                    statusLabel_.setText(processor_.exportMp3ToFile(file.withFileExtension("mp3")),
-                                         juce::dontSendNotification);
-            });
+    addAndMakeVisible(exportButton_);
+
+    advancedButton_.onClick = [this] {
+        advancedExpanded_ = !advancedExpanded_;
+        refreshAdvanced();
+        resized();
     };
-    addAndMakeVisible(exportMp3Button_);
+    addAndMakeVisible(advancedButton_);
+
+    detectLabel_.setText(juce::String::fromUTF8("Entrada de \xc3\xa1udio"),
+                         juce::dontSendNotification);
+    addAndMakeVisible(detectLabel_);
+    detectButton_.onClick = [this] { startKeyDetect(); };
+    addAndMakeVisible(detectButton_);
 
     addCombo("mode", "Modo");
     addCombo("drums", "Bateria");
@@ -115,19 +131,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
         variationButtons_[i].onClick = [this, i] { processor_.setVariation(i); midiEditor_.reload(true); refreshVariation(); refreshSeed(); };
         addAndMakeVisible(variationButtons_[i]);
     }
-    midiLayerLabel_.setText("MIDI por camada", juce::dontSendNotification);
-    addAndMakeVisible(midiLayerLabel_);
-    stemLabel_.setText("Stems MP3", juce::dontSendNotification);
-    addAndMakeVisible(stemLabel_);
-    const char* layerNames[4] = {"Melodia", "Acordes", "Baixo", "Bateria"};
-    for (int i = 0; i < 4; ++i) {
-        midiLayerButtons_[i].setButtonText(layerNames[i]);
-        midiLayerButtons_[i].onClick = [this, i] { exportLayer(true, i); };
-        addAndMakeVisible(midiLayerButtons_[i]);
-        stemButtons_[i].setButtonText(layerNames[i]);
-        stemButtons_[i].onClick = [this, i] { exportLayer(false, i); };
-        addAndMakeVisible(stemButtons_[i]);
-    }
+    refreshAdvanced();   // comeca dobrado: oitavas/bass boost escondidos
     // estado restaurado (FX/HYPER/variação salvos no projeto)
     if (processor_.fxOn()) {
         fxButton_.setToggleState(true, juce::dontSendNotification);
@@ -169,6 +173,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
     addAndMakeVisible(editorHintLabel_);
     midiEditor_.onEdited = [this] { refreshSeed(); };
     addAndMakeVisible(midiEditor_);
+    addAndMakeVisible(aboutView_);
 
     refreshVariation();
     refreshSeed();
@@ -182,6 +187,7 @@ BackgroundJDEditor::BackgroundJDEditor(BackgroundJDProcessor& p)
 void BackgroundJDEditor::addCombo(const char* id, const juce::String& name)
 {
     auto c = std::make_unique<Control>();
+    c->id = id;
     c->label.setText(name, juce::dontSendNotification);
     addAndMakeVisible(c->label);
     c->combo = std::make_unique<juce::ComboBox>();
@@ -196,6 +202,7 @@ void BackgroundJDEditor::addCombo(const char* id, const juce::String& name)
 void BackgroundJDEditor::addSlider(const char* id, const juce::String& name)
 {
     auto c = std::make_unique<Control>();
+    c->id = id;
     c->label.setText(name, juce::dontSendNotification);
     addAndMakeVisible(c->label);
     c->slider = std::make_unique<juce::Slider>(juce::Slider::RotaryHorizontalVerticalDrag,
@@ -247,6 +254,10 @@ void BackgroundJDEditor::resized()
     titleLabel_.setBounds(area.removeFromTop(34));
     seedLabel_.setBounds(area.removeFromTop(18));
     tabBar_.setBounds(area.removeFromTop(46));
+    if (tab_ == 2) {
+        aboutView_.setBounds(area.reduced(0, 10));
+        return;
+    }
     if (tab_ == 1) {
         auto layerRow = area.removeFromTop(48);
         const int lw = layerRow.getWidth() / 5;
@@ -298,29 +309,53 @@ void BackgroundJDEditor::resized()
         combos[i]->label.setBounds(cell.removeFromTop(16));
         combos[i]->combo->setBounds(cell.removeFromTop(30));
     }
-
-    // knobs grandes numa fileira propria
-    auto knobRow = area.removeFromTop(130);
-    const int knobW = knobRow.getWidth() / juce::jmax(1, (int)knobs.size());
-    for (size_t i = 0; i < knobs.size(); ++i) {
-        juce::Rectangle<int> cell(knobRow.getX() + (int)i * knobW, knobRow.getY(), knobW, 130);
+    // Celula livre da grade (ao lado de Escala/Compasso, sob o Tom):
+    // deteccao de tom pela entrada, alinhada com os combos.
+    {
+        const int i = (int)combos.size();
+        juce::Rectangle<int> cell(grid.getX() + (i % cols) * cellW,
+                                  grid.getY() + (i / cols) * 56, cellW, 56);
         cell.reduce(6, 3);
-        knobs[i]->label.setBounds(cell.removeFromTop(16));
-        knobs[i]->label.setJustificationType(juce::Justification::centred);
-        knobs[i]->slider->setBounds(cell);
+        detectLabel_.setBounds(cell.removeFromTop(16));
+        detectButton_.setBounds(cell.removeFromTop(30));
     }
 
+    // Knobs principais sempre visiveis (BPM, Complexidade, Humanizacao)
+    // + botao Avancado; oitavas e bass boost so com o Avancado aberto,
+    // numa segunda fileira que encolhe o piano roll (janela nao muda).
+    auto isAdvanced = [] (const Control* c) {
+        return c->id == "bassOctave" || c->id == "chordOctave"
+            || c->id == "melodyOctave" || c->id == "bassBoost";
+    };
+    std::vector<Control*> mainKnobs, advKnobs;
+    for (auto* k : knobs) (isAdvanced(k) ? advKnobs : mainKnobs).push_back(k);
+    auto layoutKnobs = [] (juce::Rectangle<int> row, std::vector<Control*>& list,
+                           int extraCells) {
+        const int cells = juce::jmax(1, (int)list.size() + extraCells);
+        const int w = row.getWidth() / cells;
+        for (size_t i = 0; i < list.size(); ++i) {
+            juce::Rectangle<int> cell(row.getX() + (int)i * w, row.getY(), w, row.getHeight());
+            cell.reduce(6, 3);
+            list[i]->label.setBounds(cell.removeFromTop(16));
+            list[i]->label.setJustificationType(juce::Justification::centred);
+            list[i]->slider->setBounds(cell);
+        }
+        return juce::Rectangle<int>(row.getX() + (int)list.size() * w, row.getY(),
+                                    row.getWidth() - (int)list.size() * w, row.getHeight());
+    };
+    auto knobRow = area.removeFromTop(130);
+    auto advCell = layoutKnobs(knobRow, mainKnobs, 1);
+    advancedButton_.setBounds(advCell.reduced(6, 3).withSizeKeepingCentre(
+        juce::jmin(220, advCell.getWidth() - 12), 44));
+    if (advancedExpanded_)
+        layoutKnobs(area.removeFromTop(130), advKnobs, 0);
+
+    // Exportacao: camada + formato + Exportar, uma linha so
     auto exports = area.removeFromTop(48);
-    exportMidiButton_.setBounds(exports.removeFromLeft(exports.getWidth() / 2).reduced(3));
-    exportMp3Button_.setBounds(exports.reduced(3));
-    auto midiRow = area.removeFromTop(44);
-    midiLayerLabel_.setBounds(midiRow.removeFromLeft(120).reduced(3));
-    { const int w = midiRow.getWidth() / 4;
-      for (auto& b : midiLayerButtons_) b.setBounds(midiRow.removeFromLeft(w).reduced(3)); }
-    auto stemRow = area.removeFromTop(44);
-    stemLabel_.setBounds(stemRow.removeFromLeft(120).reduced(3));
-    { const int w = stemRow.getWidth() / 4;
-      for (auto& b : stemButtons_) b.setBounds(stemRow.removeFromLeft(w).reduced(3)); }
+    exportLabel_.setBounds(exports.removeFromLeft(76).reduced(3));
+    exportLayerCombo_.setBounds(exports.removeFromLeft(280).reduced(3));
+    exportFormatCombo_.setBounds(exports.removeFromLeft(170).reduced(3));
+    exportButton_.setBounds(exports.reduced(3));
     statusLabel_.setBounds(area.removeFromTop(20));
     pianoRoll_.setBounds(area.reduced(0, 4));
 }
@@ -336,10 +371,12 @@ void BackgroundJDEditor::refreshVariation()
 void BackgroundJDEditor::exportLayer(bool midi, int layer)
 {
     static const char* names[4] = {"melodia", "acordes", "baixo", "bateria"};
+    const juce::String base = layer < 0 ? "jd-backing"
+                                        : juce::String("jd-backing-") + names[layer];
     auto chooser = std::make_shared<juce::FileChooser>(
-        midi ? "Exportar MIDI da camada" : "Exportar stem MP3",
+        midi ? "Exportar MIDI" : "Exportar MP3",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-            .getChildFile(juce::String("background-jd-") + names[layer] + (midi ? ".mid" : ".mp3")),
+            .getChildFile(base + (midi ? ".mid" : ".mp3")),
         midi ? "*.mid" : "*.mp3");
     chooser->launchAsync(juce::FileBrowserComponent::saveMode,
         [this, chooser, midi, layer](const juce::FileChooser& fc) {
@@ -349,6 +386,120 @@ void BackgroundJDEditor::exportLayer(bool midi, int layer)
                                           : processor_.exportMp3ToFile(file.withFileExtension("mp3"), layer),
                                      juce::dontSendNotification);
         });
+}
+
+void BackgroundJDEditor::refreshAdvanced()
+{
+    advancedButton_.setButtonText(juce::String::fromUTF8(
+        advancedExpanded_ ? "Avan\xc3\xa7" "ado \xe2\x96\xbe"
+                          : "Avan\xc3\xa7" "ado \xe2\x96\xb8"));
+    const bool show = advancedExpanded_ && tab_ == 0;
+    for (auto& c : controls_) {
+        if (c->id == "bassOctave" || c->id == "chordOctave"
+            || c->id == "melodyOctave" || c->id == "bassBoost") {
+            c->label.setVisible(show);
+            if (c->slider) c->slider->setVisible(show);
+        }
+    }
+}
+
+void BackgroundJDEditor::startKeyDetect()
+{
+    if (listening_) return;
+    listening_ = true;
+    captureStopping_ = false;
+    captureStartMs_ = juce::Time::getMillisecondCounter();
+    // Pausa o preview interno pra nao ouvir o proprio app; volta no fim.
+    previewWasPlaying_ = processor_.internalPlaying();
+    if (previewWasPlaying_)
+        processor_.setInternalPlaying(false);
+    processor_.startKeyCapture();
+    detectButton_.setEnabled(false);
+    detectButton_.setButtonText(juce::String::fromUTF8("Ouvindo\xe2\x80\xa6"));
+    statusLabel_.setText(juce::String::fromUTF8(
+        "Ouvindo a entrada por ~4s — toque notas/acordes do tom"
+        " (preview pausado durante a escuta)"),
+        juce::dontSendNotification);
+}
+
+void BackgroundJDEditor::pollKeyCapture()
+{
+    if (!listening_) return;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (captureStopping_) {
+        // Espera um respiro pro thread de audio soltar o buffer antes de ler.
+        if (now - captureStopMs_ >= 150) finishKeyDetect();
+        return;
+    }
+    if (processor_.keyCaptureFinished()) {
+        finishKeyDetect();
+        return;
+    }
+    // Algumas DAWs nao chamam processBlock com o transporte parado:
+    // sem isso o botao travaria em "Ouvindo..." pra sempre.
+    if (now - captureStartMs_ > 5500) {
+        processor_.stopKeyCapture();
+        captureStopping_ = true;
+        captureStopMs_ = now;
+    }
+}
+
+void BackgroundJDEditor::finishKeyDetect()
+{
+    listening_ = false;
+    captureStopping_ = false;
+    detectButton_.setEnabled(true);
+    detectButton_.setButtonText("Detectar tom");
+    if (previewWasPlaying_) {
+        processor_.setInternalPlaying(true);
+        previewWasPlaying_ = false;
+    }
+
+    const auto samples = processor_.capturedSamples();
+    const float peak = processor_.keyCapturePeak();
+    const double sr = processor_.captureSampleRate();
+    if (peak < 0.001f || samples.size() < (size_t)(sr * 0.5)) {
+        statusLabel_.setText(juce::String::fromUTF8(
+            "Sem sinal de entrada — configure a entrada de \xc3\xa1udio da DAW/Standalone"
+            " e toque durante a escuta"),
+            juce::dontSendNotification);
+        return;
+    }
+    const auto est = backgroundjd::estimateKey(samples.data(), samples.size(), sr);
+    if (!est.valid) {
+        statusLabel_.setText(juce::String::fromUTF8(
+            "N\xc3\xa3o consegui identificar o tom — toque acordes/notas claras por ~4s"
+            " e tente de novo"),
+            juce::dontSendNotification);
+        return;
+    }
+    // Mesmo caminho da mudanca manual: parametro notifica o host e o
+    // processor regenera o loop na mesma seed.
+    auto setChoice = [this](const char* id, int v) {
+        if (auto* param = dynamic_cast<juce::AudioParameterChoice*>(processor_.apvts.getParameter(id)))
+            param->setValueNotifyingHost(param->convertTo0to1((float)v));
+    };
+    const int root = juce::jlimit(0, 11, est.rootNote);
+    const int scale = juce::jlimit(0, 6, (int)est.scale);
+    setChoice("root", root);
+    setChoice("scale", scale);
+    midiEditor_.reload(true);
+    refreshSeed();
+
+    static const char* roots[12] = {
+        "D\xc3\xb3", "D\xc3\xb3#", "R\xc3\xa9", "R\xc3\xa9#", "Mi", "F\xc3\xa1",
+        "F\xc3\xa1#", "Sol", "Sol#", "L\xc3\xa1", "L\xc3\xa1#", "Si"};
+    static const char* scales[7] = {
+        "maior", "menor natural", "menor harm\xc3\xb4nica", "d\xc3\xb3rico",
+        "fr\xc3\xadgio", "l\xc3\xaddio", "mixol\xc3\xaddio"};
+    const int pct = (int)std::lround(juce::jlimit(0.0, 1.0, est.confidence) * 100.0);
+    juce::String msg = juce::String::fromUTF8("Tom detectado: ")
+        + juce::String::fromUTF8(roots[root]) + " "
+        + juce::String::fromUTF8(scales[scale])
+        + juce::String::fromUTF8(" (confian\xc3\xa7" "a ") + juce::String(pct) + "%)";
+    if (est.confidence < 0.5)
+        msg += juce::String::fromUTF8(" — confian\xc3\xa7" "a baixa, confira de ouvido");
+    statusLabel_.setText(msg, juce::dontSendNotification);
 }
 
 void BackgroundJDEditor::applyPreset(int idx)
@@ -452,37 +603,42 @@ void BackgroundJDEditor::setTab(int tab)
 {
     tab_ = tab;
     bool gen = tab == 0;
+    bool edit = tab == 1;
     generateButton_.setVisible(gen);
     applyButton_.setVisible(gen);
     lockSeedButton_.setVisible(gen);
-    exportMidiButton_.setVisible(gen);
-    exportMp3Button_.setVisible(gen);
+    exportLabel_.setVisible(gen);
+    exportLayerCombo_.setVisible(gen);
+    exportFormatCombo_.setVisible(gen);
+    exportButton_.setVisible(gen);
+    advancedButton_.setVisible(gen);
+    detectLabel_.setVisible(gen);
+    detectButton_.setVisible(gen);
     presetLabel_.setVisible(gen);
     presetCombo_.setVisible(gen);
     variationLabel_.setVisible(gen);
-    midiLayerLabel_.setVisible(gen);
-    stemLabel_.setVisible(gen);
     statusLabel_.setVisible(gen);
     pianoRoll_.setVisible(gen);
     fxButton_.setVisible(gen);
     hyperSwitch_.setVisible(gen);
     for (auto& b : variationButtons_) b.setVisible(gen);
-    for (auto& b : midiLayerButtons_) b.setVisible(gen);
-    for (auto& b : stemButtons_) b.setVisible(gen);
     for (auto& t : toggles_) t->button.setVisible(gen);
     for (auto& c : controls_) {
         c->label.setVisible(gen);
         if (c->combo) c->combo->setVisible(gen);
         if (c->slider) c->slider->setVisible(gen);
     }
-    midiEditor_.setVisible(!gen);
-    editorGenerateButton_.setVisible(!gen);
-    zoomOutButton_.setVisible(!gen); zoomInButton_.setVisible(!gen);
-    deleteNoteButton_.setVisible(!gen);
-    undoButton_.setVisible(!gen);
-    editorHintLabel_.setVisible(!gen);
-    for (auto& b : editorLayerButtons_) b.setVisible(!gen);
-    if (!gen) midiEditor_.reload();
+    refreshAdvanced();   // knobs avancados so na aba Gerar e se expandido
+    playButton_.setVisible(tab != 2);   // Sobre nao para o preview, so esconde
+    midiEditor_.setVisible(edit);
+    editorGenerateButton_.setVisible(edit);
+    zoomOutButton_.setVisible(edit); zoomInButton_.setVisible(edit);
+    deleteNoteButton_.setVisible(edit);
+    undoButton_.setVisible(edit);
+    editorHintLabel_.setVisible(edit);
+    for (auto& b : editorLayerButtons_) b.setVisible(edit);
+    aboutView_.setVisible(tab == 2);
+    if (edit) midiEditor_.reload();
     refreshTabs();
     resized();
     repaint();

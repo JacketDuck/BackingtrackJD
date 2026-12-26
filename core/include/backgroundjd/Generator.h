@@ -1,5 +1,5 @@
 #pragma once
-// Background JD - nucleo de geracao procedural (C++17, sem dependencias).
+// JD Backing - nucleo de geracao procedural (C++17, sem dependencias).
 // Compartilhado entre o plugin VST3 (Windows/JUCE) e o app Android (APK/JUCE).
 #include <cstdint>
 #include <string>
@@ -19,7 +19,10 @@ enum class Mode { Backing, Full };
 enum class Groove { Trap, Rock };
 // Estilos independentes por camada: trocaveis na mesma seed, sem alterar
 // as outras camadas (a seed e consumida na mesma ordem por camada).
-enum class DrumStyle { Trap, Rock, MathRock };
+// BossaMath/Funk/Drill/Lofi: grooves firmes no grid (padrao de bumbo da
+// seed repetido todo compasso, caixa fixa, variacao so no ultimo compasso);
+// com eles o baixo segue os hits do bumbo.
+enum class DrumStyle { Trap, Rock, MathRock, BossaMath, Funk, Drill, Lofi };
 enum class BassStyle { Trap808, Sustained, Groove };
 enum class ChordStyle { Arpeggio, Sustained, Stabs };
 enum class MelodyStyle { Sparse, Tapping, Off };
@@ -46,8 +49,8 @@ struct Parameters {
     int beatsPerBar = 4;         // numerador (4/4, 7/8 usa beatsPerBar=7, beatUnit=8)
     int beatUnit = 4;
     int bars = 4;
-    double complexity = 0.30;    // 0..1 (padrao simples e tocavel)
-    double humanize = 0.0;       // 0..1
+    double complexity = 0.35;    // 0..1 (padrao simples e tocavel; = Android)
+    double humanize = 0.08;      // 0..1 (= Android)
     std::uint64_t seed = 42;  // 2^64 seeds: na pratica, nunca repete
     Mode mode = Mode::Backing;
     Groove groove = Groove::Trap;

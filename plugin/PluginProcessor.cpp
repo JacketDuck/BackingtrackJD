@@ -13,9 +13,15 @@ juce::StringArray noteNames() { return {"Do","Do#","Re","Re#","Mi","Fa","Fa#","S
 }
 
 BackgroundJDProcessor::BackgroundJDProcessor()
-    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor(BusesProperties()
+                         .withInput("Input", juce::AudioChannelSet::stereo(), true)
+                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "PARAMS", createLayout())
 {
+    // Entrada de audio existe so p/ a deteccao de tom; nunca e passada
+    // pra saida (sem feedback). Buffer ja nasce alocado p/ o caso de a
+    // captura comecar antes de prepareToPlay com o sample rate final.
+    captureBuffer_.assign((size_t)(48000.0 * (kCaptureSeconds + 0.5)), 0.0f);
     std::random_device rd;
     seed_.store((std::uint64_t(rd()) << 32) ^ rd());
     rebuildLoop();
@@ -33,7 +39,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout BackgroundJDProcessor::creat
     addChoice("preset", "Preset", {"Personalizado", juce::String::fromUTF8("Trap melanc\xc3\xb3" "lico"),
         "Math rock limpo", "Hyper pesado", juce::String::fromUTF8("Lo-fi espa\xc3\xa7" "ado")}, 0);
     addChoice("mode", "Modo", {juce::String::fromUTF8("Backing (s\xc3\xb3 a base)"), "Full (com guitarra)"}, 0);
-    addChoice("drums", "Bateria", {"Trap", "Rock", "MathRock"}, 0);
+    // Indices 0-2 antigos intactos; 3-6 novos grooves (estado salvo guarda
+    // o indice desnormalizado, entao projetos antigos nao mudam de estilo).
+    addChoice("drums", "Bateria",
+              {"Trap", "Rock", "MathRock", "Bossa math", "Funk", "Drill", "Lo-fi"}, 0);
     addChoice("bass", "Baixo", {"808 trap", "Sustentado", "Groove"}, 0);
     addChoice("chords", "Acordes", {"Arpejo", "Sustentado", "Stabs"}, 0);
     addChoice("melody", "Melodia", {juce::String::fromUTF8("Espa\xc3\xa7" "ada"), "Tapping", "Desligada"}, 0);
@@ -142,8 +151,16 @@ juce::String BackgroundJDProcessor::exportMidiToFile(const juce::File& file, int
 
 bool BackgroundJDProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo()
-        || layouts.getMainOutputChannelSet() == juce::AudioChannelSet::mono();
+    const auto out = layouts.getMainOutputChannelSet();
+    const auto in = layouts.getMainInputChannelSet();
+    const bool outOk = out == juce::AudioChannelSet::stereo()
+                    || out == juce::AudioChannelSet::mono();
+    // Entrada pode vir desligada/mono/estereo conforme a DAW; a deteccao
+    // de tom trata "sem entrada" como silencio (status no editor).
+    const bool inOk = in.isDisabled()
+                   || in == juce::AudioChannelSet::stereo()
+                   || in == juce::AudioChannelSet::mono();
+    return outOk && inOk;
 }
 
 void BackgroundJDProcessor::prepareToPlay(double sampleRate, int)
@@ -151,12 +168,31 @@ void BackgroundJDProcessor::prepareToPlay(double sampleRate, int)
     sampleRate_ = sampleRate;
     voices_.assign(64, Voice{});
     loopPositionTicks_ = 0.0;
+    captureActive_.store(false);
+    captureBuffer_.assign((size_t)(sampleRate * (kCaptureSeconds + 0.5)), 0.0f);
+}
+
+void BackgroundJDProcessor::startKeyCapture()
+{
+    const int target = juce::jmin((int)captureBuffer_.size(),
+                                  (int)(sampleRate_ * kCaptureSeconds));
+    capturePos_.store(0);
+    capturePeak_.store(0.0f);
+    captureTarget_.store(target);
+    captureFinished_.store(false);
+    captureActive_.store(true);   // por ultimo: audio so copia com tudo pronto
+}
+
+std::vector<float> BackgroundJDProcessor::capturedSamples() const
+{
+    const int n = juce::jlimit(0, (int)captureBuffer_.size(), capturePos_.load());
+    return std::vector<float>(captureBuffer_.begin(), captureBuffer_.begin() + n);
 }
 
 juce::File BackgroundJDProcessor::writeTempMidiFile()
 {
     auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                    .getChildFile("BackgroundJD-" + juce::String((juce::int64)seed()) + ".mid");
+                    .getChildFile("JDBacking-" + juce::String((juce::int64)seed()) + ".mid");
     auto bytes = midiBytes(currentLoop());
     file.replaceWithData(bytes.data(), bytes.size());
     return file;
@@ -165,8 +201,40 @@ juce::File BackgroundJDProcessor::writeTempMidiFile()
 void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    buffer.clear();
     const int numSamples = buffer.getNumSamples();
+    auto output = getBusBuffer(buffer, false, 0);
+
+    // Deteccao de tom: copia a entrada (mix mono) pro buffer pre-alocado
+    // ANTES de limpar a saida. A entrada nunca vai pra saida (feedback) e,
+    // durante a escuta, o plugin fica mudo e nao emite MIDI, pra nao
+    // ouvir a si mesmo caso a DAW roteie a saida de volta pra entrada.
+    if (captureActive_.load()) {
+        auto input = getBusBuffer(buffer, true, 0);
+        const int inChannels = input.getNumChannels();
+        int pos = capturePos_.load();
+        const int target = captureTarget_.load();
+        float peak = capturePeak_.load();
+        const int room = juce::jmax(0, target - pos);
+        const int toCopy = juce::jmin(numSamples, room);
+        for (int i = 0; i < toCopy; ++i) {
+            float s = 0.0f;
+            for (int ch = 0; ch < inChannels; ++ch)
+                s += input.getReadPointer(ch)[i];
+            if (inChannels > 0) s /= (float)inChannels;
+            captureBuffer_[(size_t)(pos + i)] = s;
+            peak = juce::jmax(peak, std::abs(s));
+        }
+        pos += toCopy;
+        capturePeak_.store(peak);
+        capturePos_.store(pos);
+        if (pos >= target) {
+            captureActive_.store(false);
+            captureFinished_.store(true);
+        }
+        output.clear();
+        return;
+    }
+    output.clear();
 
     double bpm = 152.0;
     double ppqPosition = -1.0;
@@ -206,8 +274,8 @@ void BackgroundJDProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     playheadFraction_.store(loopTicks > 0 ? startTick / (double)loopTicks : 0.0);
 
     const bool preview = apvts.getRawParameterValue("preview")->load() > 0.5f;
-    auto* left = buffer.getWritePointer(0);
-    auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : left;
+    auto* left = output.getWritePointer(0);
+    auto* right = output.getNumChannels() > 1 ? output.getWritePointer(1) : left;
 
     // Agenda notas que comecam neste bloco (com volta do loop)
     struct Hit { int sample; const Note* note; };

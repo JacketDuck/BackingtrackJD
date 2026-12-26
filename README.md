@@ -1,4 +1,4 @@
-# Background JD
+# JD Backing
 
 Plugin VST3 open source que gera, proceduralmente, loops de background
 musical em MIDI no estilo math rock — melodia, acordes, baixo e

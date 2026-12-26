@@ -2,10 +2,55 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
-#include <random>
 
 namespace backgroundjd {
 namespace {
+
+// RNG deterministico proprio (splitmix64), espelhado bit a bit no
+// Generator.java: mesma seed gera as mesmas notas no plugin e no Android.
+struct Rng {
+    std::uint64_t state;
+    explicit Rng(std::uint64_t seed) : state(seed) {}
+    std::uint64_t next() {
+        std::uint64_t z = (state += 0x9E3779B97F4A7C15ULL);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        return z ^ (z >> 31);
+    }
+    int below(int n) { return (int)(next() % (std::uint64_t)n); }
+    double uniform() { return (double)(next() >> 11) * (1.0 / 9007199254740992.0); }
+};
+
+// Padroes de bumbo por estilo (semicolcheias do compasso, -1 = vazio):
+// a seed escolhe 1 dos 5 e ele repete em todos os compassos. O baixo dos
+// grooves novos (drumStyle >= 3) segue exatamente estes hits.
+constexpr int kKickPatterns[7][5][5] = {
+    // Trap
+    {{0,10,-1,-1,-1}, {0,8,10,-1,-1}, {0,10,14,-1,-1},
+     {0,6,10,-1,-1}, {0,7,10,-1,-1}},
+    // Rock (fixo; hit extra no passo 8 quando pat e par)
+    {{0,10,-1,-1,-1}, {0,10,-1,-1,-1}, {0,10,-1,-1,-1},
+     {0,10,-1,-1,-1}, {0,10,-1,-1,-1}},
+    // MathRock
+    {{0,10,-1,-1,-1}, {0,8,10,-1,-1}, {0,10,14,-1,-1},
+     {0,6,8,10,-1}, {0,7,10,-1,-1}},
+    // BossaMath: bumbo sincopado ancorado no 1 e no "e" do 3
+    {{0,6,10,-1,-1}, {0,7,10,-1,-1}, {0,6,10,14,-1},
+     {0,3,6,10,-1}, {0,6,11,-1,-1}},
+    // Funk: sincope curta em volta da caixa 2 e 4
+    {{0,7,10,-1,-1}, {0,6,10,-1,-1}, {0,7,10,14,-1},
+     {0,3,7,10,-1}, {0,10,13,-1,-1}},
+    // Drill: esparso e deslocado (hit principal fora do tempo forte)
+    {{0,11,-1,-1,-1}, {0,7,11,-1,-1}, {0,11,14,-1,-1},
+     {0,6,11,-1,-1}, {0,3,11,-1,-1}},
+    // Lofi: simples, sempre {0,10}
+    {{0,10,-1,-1,-1}, {0,10,-1,-1,-1}, {0,10,-1,-1,-1},
+     {0,10,-1,-1,-1}, {0,10,-1,-1,-1}},
+};
+
+const int* kickHits(DrumStyle style, int pat) {
+    return kKickPatterns[(int)style][pat];
+}
 
 std::vector<int> scaleIntervals(Scale s) {
     switch (s) {
@@ -22,7 +67,7 @@ std::vector<int> scaleIntervals(Scale s) {
 
 // Pool de progressoes por grau da escala; a seed escolhe uma, para loops
 // diferentes nao compartilharem sempre os mesmos acordes de fundo.
-std::vector<int> progressionDegrees(Scale s, std::mt19937_64& rng) {
+std::vector<int> progressionDegrees(Scale s, Rng& rng) {
     std::vector<std::vector<int>> pool;
     switch (s) {
         case Scale::Major: case Scale::Lydian: case Scale::Mixolydian:
@@ -36,7 +81,7 @@ std::vector<int> progressionDegrees(Scale s, std::mt19937_64& rng) {
                     {0,5,3,6}, {0,6,2,5}, {0,3,6,5}};
             break;
     }
-    return pool[rng() % pool.size()];
+    return pool[rng.below((int)pool.size())];
 }
 
 struct ChordInfo {
@@ -46,8 +91,9 @@ struct ChordInfo {
 
 ChordInfo chordForDegree(int rootNote, const std::vector<int>& scale, int degree) {
     auto noteAt = [&](int deg, int baseOctave) {
-        int oct = deg / 7;
-        int idx = ((deg % 7) + 7) % 7;
+        // divisao com piso (igual ao Math.floorDiv/floorMod do Java)
+        int oct = deg >= 0 ? deg / 7 : -((-deg + 6) / 7);
+        int idx = deg - oct * 7;
         return baseOctave + rootNote + scale[idx] + 12 * oct;
     };
     ChordInfo c;
@@ -62,36 +108,38 @@ int ticksPerBar(const Parameters& p) {
     return kPpq * 4 * p.beatsPerBar / p.beatUnit;
 }
 
-void humanizeNotes(std::vector<Note>& notes, double amount, std::mt19937_64& rng,
+void humanizeNotes(std::vector<Note>& notes, double amount, Rng& rng,
                    bool drums = false) {
     if (amount <= 0.0) return;
     // Bateria: groove nao pode sair da grade (max +-6 ticks); humaniza
     // praticamente so a velocity. Melodico: +-60 ticks.
-    std::uniform_int_distribution<int> dt(drums ? -6 : -60, drums ? 6 : 60), dv(-30, 30);
+    // Arredondamento floor(x+0.5), igual ao Math.round do Java.
+    const int range = drums ? 6 : 60;
     for (auto& n : notes) {
-        n.startTick = std::max(0, n.startTick + (int)std::lround(dt(rng) * amount));
-        n.velocity = std::clamp(n.velocity + (int)std::lround(dv(rng) * amount), 1, 127);
+        int dt = rng.below(2 * range + 1) - range;
+        n.startTick = std::max(0, n.startTick + (int)std::floor(dt * amount + 0.5));
+        int dv = rng.below(61) - 30;
+        n.velocity = std::clamp(n.velocity + (int)std::floor(dv * amount + 0.5), 1, 127);
     }
 }
 
 std::vector<Note> genMelody(const Parameters& p, const std::vector<ChordInfo>& chords,
-                            std::mt19937_64& rng) {
+                            Rng& rng) {
     std::vector<Note> notes;
     if (p.melodyStyle == MelodyStyle::Sparse || p.mode == Mode::Backing) {
         // Base nao compete com a guitarra: poucas notas longas do acorde,
         // com pausas grandes entre elas.
         const int barTicks = ticksPerBar(p);
-        std::uniform_real_distribution<double> uni(0.0, 1.0);
-        for (int bar = 0; bar < p.bars; ++bar) {
+            for (int bar = 0; bar < p.bars; ++bar) {
             const auto& tones = chords[bar % (int)chords.size()].tones;
-            int hits = uni(rng) < 0.4 + p.complexity * 0.4 ? 2 : 1;
+            int hits = rng.uniform() < 0.4 + p.complexity * 0.4 ? 2 : 1;
             for (int h = 0; h < hits; ++h) {
                 Note n;
                 n.startTick = bar * barTicks + h * (barTicks / 2) +
-                              (h && uni(rng) < 0.5 ? kPpq / 2 : 0);
+                              (h && rng.uniform() < 0.5 ? kPpq / 2 : 0);
                 n.durationTicks = barTicks / 2 - 40;
-                n.pitch = tones[2 + (rng() % 3)] + 12 * p.melodyOctave;
-                n.velocity = 55 + (int)(rng() % 20);
+                n.pitch = tones[2 + (rng.below(3))] + 12 * p.melodyOctave;
+                n.velocity = 55 + (int)(rng.below(20));
                 n.channel = 0;
                 notes.push_back(n);
             }
@@ -114,7 +162,6 @@ std::vector<Note> genMelody(const Parameters& p, const std::vector<ChordInfo>& c
     }
     const int step = kPpq / 4;  // semicolcheia
     const int barTicks = ticksPerBar(p);
-    std::uniform_real_distribution<double> uni(0.0, 1.0);
     // Agrupamentos sincopados (soma 16 semicolcheias): deslocam os acentos
     // para fora dos tempos fortes, assinatura ritmica do math rock.
     static const int kGroupings[][6] = {
@@ -122,32 +169,32 @@ std::vector<Note> genMelody(const Parameters& p, const std::vector<ChordInfo>& c
         {5,3,5,3,0,0}, {3,5,3,5,0,0}, {4,3,2,3,4,0},
     };
     for (int bar = 0; bar < p.bars; ++bar) {
-        const int* groups = kGroupings[rng() % 6];
+        const int* groups = kGroupings[rng.below(6)];
         const auto& tones = chords[bar % (int)chords.size()].tones;
         std::vector<int> pool = tones;
         for (int i = 0; i < 3 && i < (int)tones.size(); ++i) pool.push_back(tones[i] + 12);
         int pos = bar * barTicks;
         const int end = pos + barTicks;
         int gi = 0;
-        int idx = (int)(rng() % pool.size());
+        int idx = (int)(rng.below((int)pool.size()));
         while (pos < end) {
             int g = groups[gi++ % 6];
             if (g == 0) continue;
-            if (uni(rng) < 0.18) { pos += g * step; continue; }  // respiro
+            if (rng.uniform() < 0.18) { pos += g * step; continue; }  // respiro
             for (int i = 0; i < g && pos < end; ++i) {
-                double r = uni(rng);
+                double r = rng.uniform();
                 if (r < 0.35) {
-                    idx = (int)(rng() % 3) + (uni(rng) < p.complexity ? 5 : 0);
+                    idx = (int)(rng.below(3)) + (rng.uniform() < p.complexity ? 5 : 0);
                     idx = std::min(idx, (int)pool.size() - 1);
                 } else {
-                    int delta = std::vector<int>{-2, -1, 1, 2}[rng() % 4];
+                    int delta = std::vector<int>{-2, -1, 1, 2}[rng.below(4)];
                     idx = std::clamp(idx + delta, 0, (int)pool.size() - 1);
                 }
                 Note n;
                 n.startTick = pos;
-                n.durationTicks = (uni(rng) < 0.8 ? step : step * 2);
+                n.durationTicks = (rng.uniform() < 0.8 ? step : step * 2);
                 n.pitch = pool[idx];
-                n.velocity = (i == 0) ? 78 + (int)(rng() % 35) : 58 + (int)(rng() % 35);
+                n.velocity = (i == 0) ? 78 + (int)(rng.below(35)) : 58 + (int)(rng.below(35));
                 n.channel = 0;
                 notes.push_back(n);
                 pos += step;
@@ -158,10 +205,9 @@ std::vector<Note> genMelody(const Parameters& p, const std::vector<ChordInfo>& c
 }
 
 std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& chords,
-                            std::mt19937_64& rng) {
+                            Rng& rng) {
     std::vector<Note> notes;
     const int barTicks = ticksPerBar(p);
-    std::uniform_real_distribution<double> uni(0.0, 1.0);
     for (int bar = 0; bar < p.bars; ++bar) {
         const auto& tones = chords[bar % (int)chords.size()].tones;
         if (p.chordStyle == ChordStyle::Arpeggio) {
@@ -171,7 +217,7 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
                 {0,4,8,12,-1,-1}, {0,6,10,-1,-1,-1}, {0,4,10,12,-1,-1},
                 {0,8,11,14,-1,-1}, {2,6,10,14,-1,-1},
             };
-            const int* arp = kArp[rng() % 5];
+            const int* arp = kArp[rng.below(5)];
             // Pad sustentado por baixo (synth/keys).
             for (int i = 0; i < 3 && i < (int)tones.size(); ++i) {
                 Note pad;
@@ -189,7 +235,7 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
                 n.startTick = bar * barTicks + arp[k] * (kPpq / 4);
                 n.durationTicks = kPpq * 3 / 2;
                 n.pitch = tones[order[k % 5] % (int)tones.size()] + 12 * p.chordOctave;
-                n.velocity = 62 + (int)(rng() % 16);
+                n.velocity = 62 + (int)(rng.below(16));
                 n.channel = 1;
                 notes.push_back(n);
             }
@@ -198,7 +244,7 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
         if (p.chordStyle == ChordStyle::Sustained) {
             // Acorde de fundo sustentado: nota longa ocupando o compasso,
             // com um segundo ataque suave as vezes. Pausa entre compassos.
-            int attacks = uni(rng) < 0.35 ? 2 : 1;
+            int attacks = rng.uniform() < 0.35 ? 2 : 1;
             for (int a = 0; a < attacks; ++a) {
                 int start = bar * barTicks + a * (barTicks / 2);
                 int dur = (attacks == 1 ? barTicks : barTicks / 2) - 60;
@@ -207,7 +253,7 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
                     n.startTick = start + i * 12;  // leve arpejo de entrada
                     n.durationTicks = dur;
                     n.pitch = tones[i];
-                    n.velocity = 58 + (int)(rng() % 14);
+                    n.velocity = 58 + (int)(rng.below(14));
                     n.channel = 1;
                     notes.push_back(n);
                 }
@@ -219,10 +265,10 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
             {0, 6, 12, -1, -1}, {0, 7, 10, -1, -1}, {3, 6, 11, 14, -1},
             {0, 3, 8, 11, -1}, {6, 10, 14, -1, -1}, {0, 10, 13, -1, -1},
         };
-        const int* stab = kStabs[rng() % 6];
+        const int* stab = kStabs[rng.below(6)];
         std::vector<int> hits;
         for (int i = 0; i < 5; ++i) if (stab[i] >= 0) hits.push_back(stab[i] * (kPpq / 4));
-        if (uni(rng) < p.complexity) hits.push_back(2 * kPpq + kPpq / 2);
+        if (rng.uniform() < p.complexity) hits.push_back(2 * kPpq + kPpq / 2);
         for (int h : hits) {
             if (h >= barTicks) continue;
             int voices = p.mode == Mode::Backing ? 3 : 4;
@@ -231,7 +277,7 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
                 n.startTick = bar * barTicks + h;
                 n.durationTicks = kPpq / 2;
                 n.pitch = tones[i];
-                n.velocity = 52 + (int)(rng() % 19);
+                n.velocity = 52 + (int)(rng.below(19));
                 n.channel = 1;
                 notes.push_back(n);
             }
@@ -240,8 +286,59 @@ std::vector<Note> genChords(const Parameters& p, const std::vector<ChordInfo>& c
     return notes;
 }
 
+// Baixo dos grooves novos: ritmo = hits do bumbo do groove (mesmo padrao
+// da seed que a bateria usa), sempre na fundamental do acorde do compasso.
+std::vector<Note> genBassGroove(const Parameters& p,
+                                const std::vector<ChordInfo>& chords) {
+    std::vector<Note> notes;
+    const int step = kPpq / 4;
+    const int barTicks = ticksPerBar(p);
+    const int steps = barTicks / step;
+    // Mesmo sorteio da camada de bateria: primeiro below(5) do RNG dela.
+    Rng drumRng(p.seed ^ (0x9E3779B97F4A7C15ULL * 4ULL));
+    const int* hits = kickHits(p.drumStyle, drumRng.below(5));
+    std::vector<int> pattern;
+    for (int k = 0; k < 5; ++k)
+        if (hits[k] >= 0 && hits[k] < steps) pattern.push_back(hits[k]);
+    for (int bar = 0; bar < p.bars; ++bar) {
+        int root = chords[bar % (int)chords.size()].rootPitch;
+        for (size_t k = 0; k < pattern.size(); ++k) {
+            int gap = ((k + 1 < pattern.size() ? pattern[k + 1] : steps) - pattern[k]) * step;
+            Note n;
+            n.startTick = bar * barTicks + pattern[k] * step;
+            n.pitch = root + 12 * p.bassOctave;
+            n.channel = 2;
+            switch (p.drumStyle) {
+                case DrumStyle::BossaMath:  // notas curtas e articuladas
+                    n.durationTicks = std::min(gap, kPpq / 2) - 20;
+                    n.velocity = 86 + (int)(30 * p.bassBoost);
+                    break;
+                case DrumStyle::Funk:       // staccato
+                    n.durationTicks = std::min(gap, kPpq / 2) - 40;
+                    n.velocity = 90 + (int)(30 * p.bassBoost);
+                    break;
+                case DrumStyle::Drill:      // grave longo, slide no ultimo hit
+                    n.durationTicks = gap - 20;
+                    n.velocity = 92 + (int)(35 * p.bassBoost);
+                    if (k + 1 == pattern.size()) n.bendSemitones = 2;
+                    break;
+                default:                    // Lofi: sustentado e suave
+                    n.durationTicks = gap - 40;
+                    n.velocity = 74 + (int)(24 * p.bassBoost);
+                    break;
+            }
+            n.durationTicks = std::max(40, n.durationTicks);
+            n.velocity = std::clamp(n.velocity, 1, 127);
+            notes.push_back(n);
+        }
+    }
+    return notes;
+}
+
 std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& chords,
-                          std::mt19937_64& rng) {
+                          Rng& rng) {
+    if ((int)p.drumStyle >= (int)DrumStyle::BossaMath)
+        return genBassGroove(p, chords);
     std::vector<Note> notes;
     const int step = kPpq / 2;
     const int barTicks = ticksPerBar(p);
@@ -249,7 +346,6 @@ std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& cho
         {0,-1,0,12,-1,0,7,10}, {0,-1,12,-1,0,-1,10,7},
         {0,0,-1,7,-1,12,-1,10}, {0,-1,-1,12,0,-1,7,-1},
     };
-    std::uniform_real_distribution<double> uni(0.0, 1.0);
     for (int bar = 0; bar < p.bars; ++bar) {
         int root = chords[bar % (int)chords.size()].rootPitch;
         if (p.bassStyle == BassStyle::Trap808) {
@@ -267,7 +363,7 @@ std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& cho
                 n.channel = 2;
                 notes.push_back(n);
             }
-            if (uni(rng) < 0.35 + p.complexity * 0.4) {
+            if (rng.uniform() < 0.35 + p.complexity * 0.4) {
                 // aproximacao melodica no fim do compasso (baixo tocado,
                 // nao so fundamental)
                 int nextRoot = chords[(bar + 1) % (int)chords.size()].rootPitch;
@@ -287,7 +383,7 @@ std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& cho
                 oc.channel = 2;
                 notes.push_back(oc);
             }
-            if (uni(rng) < 0.45) {
+            if (rng.uniform() < 0.45) {
                 Note n;
                 n.startTick = bar * barTicks + 14 * (kPpq / 4);
                 n.durationTicks = kPpq / 2;
@@ -307,26 +403,26 @@ std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& cho
             n.velocity = 96;
             n.channel = 2;
             notes.push_back(n);
-            if (uni(rng) < 0.5) {
+            if (rng.uniform() < 0.5) {
                 Note m = n;
-                m.startTick = bar * barTicks + barTicks / 2 + (uni(rng) < 0.5 ? kPpq / 2 : 0);
+                m.startTick = bar * barTicks + barTicks / 2 + (rng.uniform() < 0.5 ? kPpq / 2 : 0);
                 m.durationTicks = barTicks / 4;
-                m.pitch = root + (uni(rng) < 0.5 ? 7 : 12);
+                m.pitch = root + (rng.uniform() < 0.5 ? 7 : 12);
                 m.velocity = 82;
                 notes.push_back(m);
             }
             continue;
         }
-        const int* pattern = kPatterns[rng() % 4];
+        const int* pattern = kPatterns[rng.below(4)];
         int steps = barTicks / step;
         for (int i = 0; i < steps; ++i) {
             int off = pattern[i % 8];
-            if (off < 0 || uni(rng) < 0.15) continue;
+            if (off < 0 || rng.uniform() < 0.15) continue;
             Note n;
             n.startTick = bar * barTicks + i * step;
             n.durationTicks = step - 20;
             n.pitch = root + off;
-            n.velocity = 88 + (int)(rng() % 21);
+            n.velocity = 88 + (int)(rng.below(21));
             n.channel = 2;
             notes.push_back(n);
         }
@@ -334,7 +430,7 @@ std::vector<Note> genBass(const Parameters& p, const std::vector<ChordInfo>& cho
     return notes;
 }
 
-std::vector<Note> genDrums(const Parameters& p, std::mt19937_64& rng) {
+std::vector<Note> genDrums(const Parameters& p, Rng& rng) {
     // Groove de verdade: UM padrao escolhido pela seed e repetido em
     // todos os compassos (o ouvido reconhece repeticao como groove;
     // padrao novo a cada compasso soa aleatorio). Variacao so no
@@ -348,16 +444,8 @@ std::vector<Note> genDrums(const Parameters& p, std::mt19937_64& rng) {
         n.pitch = pitch; n.velocity = vel; n.channel = 9;
         notes.push_back(n);
     };
-    // Bumbos ancorados: tempos fortes + sincope musical ocasional.
-    static const int kTrapKick[][5] = {
-        {0,10,-1,-1,-1}, {0,8,10,-1,-1}, {0,10,14,-1,-1},
-        {0,6,10,-1,-1}, {0,7,10,-1,-1},
-    };
-    static const int kMathKick[][5] = {
-        {0,10,-1,-1,-1}, {0,8,10,-1,-1}, {0,10,14,-1,-1},
-        {0,6,8,10,-1}, {0,7,10,-1,-1},
-    };
-    const int pat = (int)(rng() % 5);
+    const int pat = rng.below(5);
+    const int* kick = kickHits(p.drumStyle, pat);
     const bool spaced = p.mode == Mode::Backing && p.complexity < 0.6;
     for (int bar = 0; bar < p.bars; ++bar) {
         int base = bar * barTicks;
@@ -374,7 +462,7 @@ std::vector<Note> genDrums(const Parameters& p, std::mt19937_64& rng) {
                 if (i == 8) hit(t, 38, 114);              // caixa firme, tempo 3
                 if (i == 14 && last) hit(t, 46, 72);      // aberto so na virada
                 for (int k = 0; k < 5; ++k)
-                    if (kTrapKick[pat][k] == i) hit(t, 36, 114);
+                    if (kick[k] == i) hit(t, 36, 114);
                 // roll/ghost: raros, so complexidade alta e ultimo compasso
                 if (last && p.complexity > 0.6 && i == 15) {
                     hit(t + step / 2, 42, 54);
@@ -389,16 +477,69 @@ std::vector<Note> genDrums(const Parameters& p, std::mt19937_64& rng) {
                 if (i == 8 && pat % 2 == 0) hit(t, 36, 104);
                 continue;
             }
-            // MathRock: chimbal em colcheias, caixa 2 e 4, bumbo do padrao
-            if (i % 2 == 0) hit(t, 42, i % 4 == 0 ? 66 : 52);
-            if (i == 4 || i == 12) hit(t, 38, 112);
+            if (p.drumStyle == DrumStyle::MathRock) {
+                // chimbal em colcheias, caixa 2 e 4, bumbo do padrao
+                if (i % 2 == 0) hit(t, 42, i % 4 == 0 ? 66 : 52);
+                if (i == 4 || i == 12) hit(t, 38, 112);
+                for (int k = 0; k < 5; ++k)
+                    if (kick[k] == i) hit(t, 36, 114);
+                if (i == 14 && last) hit(t, 46, 78);
+                if (last && p.complexity > 0.6 && i == 15) hit(t, 38, 44); // ghost final
+                continue;
+            }
+            if (p.drumStyle == DrumStyle::BossaMath) {
+                // side-stick sincopado fixo, chimbal leve em colcheias
+                if (i % 2 == 0) hit(t, 42, i % 4 == 0 ? 38 : 30);
+                if (i == 3 || i == 6 || i == 10 || i == 14)
+                    hit(t, 37, i == 6 ? 88 : 80);
+                for (int k = 0; k < 5; ++k)
+                    if (kick[k] == i) hit(t, 36, 104);
+                if (last && i == 14) hit(t, 46, 56);   // aberto na virada
+                if (last && i == 15) hit(t, 37, 92);   // fill de side-stick
+                continue;
+            }
+            if (p.drumStyle == DrumStyle::Funk) {
+                // chimbal em semicolcheias com acentos previsiveis,
+                // aberto no "e" do 4; caixa 2 e 4 + ghosts fixas
+                if (i == 14) hit(t, 46, 64);
+                else hit(t, 42, i % 4 == 0 ? 74 : (i % 4 == 2 ? 56 : 42));
+                if (i == 4 || i == 12) hit(t, 38, 112);
+                if (i == 3 || i == 7 || i == 11) hit(t, 38, 36);  // ghost
+                if (i == 15 && !last) hit(t, 38, 40);             // ghost
+                for (int k = 0; k < 5; ++k)
+                    if (kick[k] == i) hit(t, 36, 112);
+                if (last && i == 14) hit(t, 38, 84);   // fill final
+                if (last && i == 15) hit(t, 38, 100);
+                continue;
+            }
+            if (p.drumStyle == DrumStyle::Drill) {
+                // esparso: caixa so no tempo 3, chimbal em colcheias;
+                // roll so no ultimo compasso e complexidade alta
+                if (i % 2 == 0) hit(t, 42, i % 4 == 0 ? 46 : 36);
+                if (i == 8) hit(t, 38, 114);
+                for (int k = 0; k < 5; ++k)
+                    if (kick[k] == i) hit(t, 36, 116);
+                if (last && i == 14) hit(t, 46, 60);
+                if (last && p.complexity > 0.6 && i == 15) {
+                    hit(t, 42, 52);
+                    hit(t + step / 4, 42, 50);
+                    hit(t + step / 2, 42, 44);
+                    hit(t + 3 * step / 4, 42, 38);
+                }
+                continue;
+            }
+            // Lofi: velocities baixas, caixa 2 e 4, chimbal em colcheias
+            if (i % 2 == 0) hit(t, 42, i % 4 == 0 ? 34 : 27);
+            if (i == 4 || i == 12) hit(t, 38, 82);
             for (int k = 0; k < 5; ++k)
-                if (kMathKick[pat][k] == i) hit(t, 36, 114);
-            if (i == 14 && last) hit(t, 46, 78);
-            if (last && p.complexity > 0.6 && i == 15) hit(t, 38, 44); // ghost final
+                if (kick[k] == i) hit(t, 36, 88);
+            if (last && i == 14) hit(t, 46, 42);
+            if (last && i == 15) hit(t, 38, 38);       // ghost final
         }
-        if (last && steps >= 16 && p.drumStyle != DrumStyle::Trap)
-            for (int i = 12; i < 16; ++i) hit(base + i * step, 38, 70 + i * 6);
+        if (last && steps >= 16 &&
+            (p.drumStyle == DrumStyle::Rock || p.drumStyle == DrumStyle::MathRock))
+            for (int i = 12; i < 16; ++i)
+                hit(base + i * step, 38, std::min(127, 70 + i * 6));
     }
     return notes;
 }
@@ -442,8 +583,9 @@ Loop generate(const Parameters& params) {
     Parameters p = params;
     p.complexity = std::clamp(p.complexity, 0.0, 1.0);
     p.bars = std::clamp(p.bars, 1, 16);
+    p.drumStyle = (DrumStyle)std::clamp((int)p.drumStyle, 0, 6);
     auto scale = scaleIntervals(p.scale);
-    std::mt19937_64 rng(p.seed);
+    Rng rng(p.seed);
     auto degrees = progressionDegrees(p.scale, rng);
     std::vector<ChordInfo> chords;
     for (int d : degrees) chords.push_back(chordForDegree(p.rootNote, scale, d));
@@ -462,7 +604,7 @@ Loop generate(const Parameters& params) {
         }
         // RNG proprio por camada: trocar o estilo de uma camada nao
         // altera as notas das outras na mesma seed.
-        std::mt19937_64 layerRng(p.seed ^ (0x9E3779B97F4A7C15ULL * (std::uint64_t)((int)def.layer + 1)));
+        Rng layerRng(p.seed ^ (0x9E3779B97F4A7C15ULL * (std::uint64_t)((int)def.layer + 1)));
         switch (def.layer) {
             case Layer::Melody: t.notes = genMelody(p, chords, layerRng); break;
             case Layer::Chords: t.notes = genChords(p, chords, layerRng); break;

@@ -12,7 +12,7 @@ add_library(shine_mp3 STATIC
     core/third_party/shine/layer3.c core/third_party/shine/reservoir.c
     core/third_party/shine/tables.c)
 target_include_directories(shine_mp3 PUBLIC core/third_party/shine)
-add_library(backgroundjd_core core/src/Generator.cpp core/src/Tab.cpp)
+add_library(backgroundjd_core core/src/Generator.cpp core/src/Tab.cpp core/src/KeyDetect.cpp)
 target_include_directories(backgroundjd_core PUBLIC core/include)
 
 add_executable(backgroundjd_cli tools/main.cpp)
@@ -22,6 +22,9 @@ enable_testing()
 add_executable(backgroundjd_tests core/tests/test_generator.cpp)
 target_link_libraries(backgroundjd_tests PRIVATE backgroundjd_core)
 add_test(NAME generator COMMAND backgroundjd_tests)
+add_executable(backgroundjd_keydetect_tests core/tests/test_keydetect.cpp)
+target_link_libraries(backgroundjd_keydetect_tests PRIVATE backgroundjd_core)
+add_test(NAME keydetect COMMAND backgroundjd_keydetect_tests)
 
 # Fase 1: plugin VST3 com JUCE (GPLv3). Desligado por padrao para o CI
 # do nucleo ser rapido; o job de release liga com -DBJD_BUILD_PLUGIN=ON.
@@ -35,11 +38,11 @@ if(BJD_BUILD_PLUGIN)
     FetchContent_MakeAvailable(JUCE)
 
     juce_add_plugin(BackgroundJDPlugin
-        COMPANY_NAME "Background JD"
+        COMPANY_NAME "JD Backing"
         PLUGIN_MANUFACTURER_CODE Bgjd
         PLUGIN_CODE Bjd1
         FORMATS VST3 Standalone
-        PRODUCT_NAME "Background JD"
+        PRODUCT_NAME "JD Backing"
         IS_SYNTH TRUE
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE

@@ -34,7 +34,7 @@ public:
 
         // inativa primeiro (fica atras), ativa por cima
         for (int pass = 0; pass < 2; ++pass)
-            for (int i = 0; i < 2; ++i)
+            for (int i = 0; i < 3; ++i)
                 if ((i == selected_) == (pass == 1))
                     drawTab(g, i);
     }
@@ -61,12 +61,12 @@ public:
 private:
     int selected_ = 0;
     int hover_ = -1;
-    const char* labels_[2] = { "Gerar", "Editar MIDI" };
+    const char* labels_[3] = { "Gerar", "Editar MIDI", "Sobre" };
 
     juce::Rectangle<float> tabRect(int i) const
     {
         float w = (float)getWidth(), h = (float)getHeight();
-        float tabW = juce::jmin((w - 16.0f) / 2.0f, 272.0f);
+        float tabW = juce::jmin((w - 16.0f) / 3.0f, 272.0f);
         float x = 8.0f + i * (tabW - 6.0f);   // leve sobreposicao do flare
         return { x, 6.0f, tabW, h - 6.0f };
     }
@@ -74,10 +74,9 @@ private:
     int tabAt(juce::Point<float> p) const
     {
         // ativa tem prioridade na area de sobreposicao
-        for (int pass = 0; pass < 2; ++pass) {
-            int i = pass == 0 ? selected_ : 1 - selected_;
-            if (tabRect(i).contains(p)) return i;
-        }
+        if (tabRect(selected_).contains(p)) return selected_;
+        for (int i = 0; i < 3; ++i)
+            if (i != selected_ && tabRect(i).contains(p)) return i;
         return -1;
     }
 

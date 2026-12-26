@@ -1,11 +1,15 @@
 package com.backgroundjd.app;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
 import android.net.Uri;
@@ -31,7 +35,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Background JD Android: mesmas funcoes do plugin VST3. */
+/** JD Backing Android: mesmas funcoes do plugin VST3. */
 public class MainActivity extends Activity {
     static final int BG = 0xFF0B0D12, PANEL = 0xFF151923, EDGE = 0xFF232A3A;
     static final int ACCENT = 0xFF22D3EE, ACCENT2 = 0xFFA78BFA;
@@ -56,6 +60,14 @@ public class MainActivity extends Activity {
     Button[] variationButtons = new Button[4];
     boolean applyingPreset = false;
     Spinner bassOctSp, chordOctSp, melodyOctSp;
+    Spinner exportLayerSp, exportFormatSp;
+    Button detectKeyButton;
+    volatile boolean detectingKey = false;
+    volatile boolean cancelDetect = false;
+    boolean previewPausedForDetect = false;
+    String detectStatusOverride = null;
+    long detectStatusUntilMs = 0;
+    static final int REQ_RECORD_AUDIO = 42;
     SeekBar complexityBar, boostBar, humanizeBar, bpmBar;
     TextView bpmLabel;
     CheckBox[] layerChecks = new CheckBox[4];
@@ -70,7 +82,7 @@ public class MainActivity extends Activity {
     int currentTab = 0;
     TabsView tabsView;
     Button[] editorLayerButtons = new Button[5];
-    LinearLayout genContainer, editorContainer;
+    LinearLayout genContainer, editorContainer, aboutContainer;
     MidiEditorView midiEditor;
 
     @Override protected void onCreate(Bundle saved) {
@@ -111,10 +123,13 @@ public class MainActivity extends Activity {
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
     Spinner spinner(LinearLayout parent, String name, String[] items, int selected) {
+        return spinner(parent, name, items, selected, 1f);
+    }
+    Spinner spinner(LinearLayout parent, String name, String[] items, int selected, float weight) {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                LinearLayout.LayoutParams.WRAP_CONTENT, weight);
         lp.setMargins(dp(4), dp(2), dp(4), dp(2));
         col.setLayoutParams(lp);
         col.addView(label(name, 12, MUTED, false));
@@ -161,7 +176,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(14), dp(14), dp(14), dp(14));
         scroll.addView(root);
 
-        root.addView(label("Background JD", 30, TEXT, true));
+        root.addView(label("JD Backing", 30, TEXT, true));
         seedLabel = label("", 12, MUTED, false);
         root.addView(seedLabel);
 
@@ -179,6 +194,10 @@ public class MainActivity extends Activity {
         editorContainer.setOrientation(LinearLayout.VERTICAL);
         editorContainer.setVisibility(View.GONE);
         root.addView(editorContainer);
+        aboutContainer = new LinearLayout(this);
+        aboutContainer.setOrientation(LinearLayout.VERTICAL);
+        aboutContainer.setVisibility(View.GONE);
+        root.addView(aboutContainer);
         LinearLayout outerRoot = root;
         root = genContainer; // tudo abaixo e a tela Gerar, intacta
 
@@ -252,7 +271,8 @@ public class MainActivity extends Activity {
 
         LinearLayout r1 = row(root);
         modeSp = spinner(r1, "Modo", new String[]{"Backing (so a base)", "Full (com guitarra)"}, 0);
-        drumsSp = spinner(r1, "Bateria", new String[]{"Trap", "Rock", "MathRock"}, 0);
+        drumsSp = spinner(r1, "Bateria", new String[]{"Trap", "Rock", "MathRock",
+                "Bossa math", "Funk", "Drill", "Lo-fi"}, 0);
         bassSp = spinner(r1, "Baixo", new String[]{"808 trap", "Sustentado", "Groove"}, 0);
         LinearLayout r2 = row(root);
         chordsSp = spinner(r2, "Acordes", new String[]{"Arpejo", "Sustentado", "Stabs"}, 0);
@@ -261,20 +281,67 @@ public class MainActivity extends Activity {
         LinearLayout r3 = row(root);
         scaleSp = spinner(r3, "Escala", new String[]{"Maior","Menor natural","Menor harmonica","Dorico","Frigio","Lidio","Mixolidio"}, 1);
         meterSp = spinner(r3, "Compasso", new String[]{"4/4","7/8","5/4","6/8","3/4"}, 0);
-        LinearLayout knobRow1 = row(root);
+        LinearLayout detectCol = new LinearLayout(this);
+        detectCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams detectLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        detectLp.setMargins(dp(4), dp(2), dp(4), dp(2));
+        detectCol.setLayoutParams(detectLp);
+        detectCol.addView(label("Microfone", 12, MUTED, false));
+        detectKeyButton = button("Detectar tom", false);
+        detectKeyButton.setTextSize(13);
+        detectKeyButton.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams detectBtnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        detectKeyButton.setLayoutParams(detectBtnLp);
+        detectKeyButton.setOnClickListener(v -> onDetectKeyClicked());
+        detectCol.addView(detectKeyButton);
+        r3.addView(detectCol);
+        // Complexidade e Humanizacao sempre visiveis (mesmo tamanho de knob de antes)
+        LinearLayout knobRow2 = row(root);
+        complexityKnob = new KnobView(this, "COMPLEXIDADE", 0, 100, 35);
+        humanizeKnob = new KnobView(this, "HUMANIZACAO", 0, 100, 15);
+        knobRow2.addView(new View(this), new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 0.5f));
+        for (KnobView k : new KnobView[]{complexityKnob, humanizeKnob})
+            knobRow2.addView(k, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        knobRow2.addView(new View(this), new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 0.5f));
+        // Avancado dobravel (fechado por padrao): oitavas + bass boost.
+        // So muda a visibilidade; as views/valores sao os mesmos.
+        Button advancedToggle = button("Avan\u00e7ado \u25b8", false);
+        advancedToggle.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        advancedToggle.setPadding(dp(14), 0, dp(14), 0);
+        LinearLayout.LayoutParams advLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        advLp.setMargins(dp(4), dp(2), dp(4), dp(2));
+        advancedToggle.setLayoutParams(advLp);
+        root.addView(advancedToggle);
+        LinearLayout advancedBox = new LinearLayout(this);
+        advancedBox.setOrientation(LinearLayout.VERTICAL);
+        advancedBox.setVisibility(View.GONE);
+        root.addView(advancedBox);
+        advancedToggle.setOnClickListener(v -> {
+            boolean open = advancedBox.getVisibility() != View.VISIBLE;
+            advancedBox.setVisibility(open ? View.VISIBLE : View.GONE);
+            advancedToggle.setText(open ? "Avan\u00e7ado \u25be" : "Avan\u00e7ado \u25b8");
+        });
+        LinearLayout knobRow1 = row(advancedBox);
         bassOctKnob = new KnobView(this, "OIT. BAIXO", -2, 1, -1);
         chordOctKnob = new KnobView(this, "OIT. ACORDES", -2, 1, -1);
         melodyOctKnob = new KnobView(this, "OIT. MELODIA", -2, 1, -1);
         for (KnobView k : new KnobView[]{bassOctKnob, chordOctKnob, melodyOctKnob})
             knobRow1.addView(k, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout knobRow2 = row(root);
-        complexityKnob = new KnobView(this, "COMPLEXIDADE", 0, 100, 35);
+        LinearLayout knobRow3 = row(advancedBox);
         boostKnob = new KnobView(this, "BASS BOOST", 0, 100, 100);
-        humanizeKnob = new KnobView(this, "HUMANIZACAO", 0, 100, 15);
-        for (KnobView k : new KnobView[]{complexityKnob, boostKnob, humanizeKnob})
-            knobRow2.addView(k, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        knobRow3.addView(new View(this), new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        knobRow3.addView(boostKnob, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        knobRow3.addView(new View(this), new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         for (KnobView k : new KnobView[]{bassOctKnob, chordOctKnob, melodyOctKnob,
                 complexityKnob, boostKnob, humanizeKnob})
             k.setListener(v -> regenerate());
@@ -293,38 +360,21 @@ public class MainActivity extends Activity {
         });
         root.addView(bpmBar);
 
+        // Exportacao simplificada: camada + formato + Compartilhar, um bloco so
+        root.addView(label("Exportar", 12, MUTED, false));
         LinearLayout exports = row(root);
-        Button midiBtn = button("Compartilhar MIDI", false);
-        midiBtn.setOnClickListener(v -> shareFile("background-jd.mid",
-                Generator.midiBytes(loop), "audio/midi"));
-        exports.addView(midiBtn);
-        Button wavBtn = button("Compartilhar MP3", false);
-        wavBtn.setOnClickListener(v -> shareFile("background-jd.mp3",
-                renderMp3(loop), "audio/mpeg"));
-        exports.addView(wavBtn);
-
-        String[] layerNames2 = {"Melodia", "Acordes", "Baixo", "Bateria"};
-        String[] layerFiles = {"melodia", "acordes", "baixo", "bateria"};
-        root.addView(label("MIDI por camada", 12, MUTED, false));
-        LinearLayout midiRow = row(root);
-        for (int i = 0; i < 4; i++) {
-            final int li = i;
-            Button b = button(layerNames2[i], false);
-            b.setTextSize(12);
-            b.setOnClickListener(v -> shareFile("background-jd-" + layerFiles[li] + ".mid",
-                    Generator.midiBytes(loop, li), "audio/midi"));
-            midiRow.addView(b);
-        }
-        root.addView(label("Stems MP3", 12, MUTED, false));
-        LinearLayout stemRow = row(root);
-        for (int i = 0; i < 4; i++) {
-            final int li = i;
-            Button b = button(layerNames2[i], false);
-            b.setTextSize(12);
-            b.setOnClickListener(v -> shareFile("background-jd-" + layerFiles[li] + ".mp3",
-                    renderMp3(loop, li), "audio/mpeg"));
-            stemRow.addView(b);
-        }
+        exports.setGravity(Gravity.BOTTOM);
+        exportLayerSp = spinner(exports, "Camada", new String[]{"Completo",
+                "Melodia", "Acordes", "Baixo", "Bateria"}, 0, 1.25f);
+        exportFormatSp = spinner(exports, "Formato", new String[]{"MIDI", "MP3"}, 0, 0.85f);
+        Button shareBtn = button("Compartilhar", true);
+        shareBtn.setTextSize(13);
+        shareBtn.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(0, dp(48), 1.35f);
+        shareLp.setMargins(dp(4), dp(2), dp(4), dp(2));
+        shareBtn.setLayoutParams(shareLp);
+        shareBtn.setOnClickListener(v -> shareExport());
+        exports.addView(shareBtn);
 
         statusLabel = label("", 12, MUTED, false);
         root.addView(statusLabel);
@@ -385,6 +435,48 @@ public class MainActivity extends Activity {
             }
         };
         editorContainer.addView(midiEditor);
+
+        // --- Aba Sobre (identico ao plugin) ---
+        LinearLayout aboutPanel = new LinearLayout(this);
+        aboutPanel.setOrientation(LinearLayout.VERTICAL);
+        aboutPanel.setBackground(rounded(PANEL, EDGE));
+        aboutPanel.setPadding(dp(20), dp(18), dp(20), dp(18));
+        LinearLayout.LayoutParams aboutLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        aboutLp.setMargins(0, dp(10), 0, 0);
+        aboutPanel.setLayoutParams(aboutLp);
+        aboutContainer.addView(aboutPanel);
+        aboutPanel.addView(label("JD Backing", 26, TEXT, true));
+        aboutPanel.addView(label("Gerador procedural de backing tracks MIDI em "
+                + "math rock moderno + trap.", 15, TEXT, false));
+        aboutPanel.addView(label("Vers\u00e3o 0.2.0 \u00b7 Licen\u00e7a GPLv3 (open source)",
+                13, MUTED, false));
+        aboutPanel.addView(label("por Jacket Duck", 13, MUTED, false));
+        TextView repoLink = label("github.com/JacketDuck/BackingtrackJD", 14, ACCENT, false);
+        repoLink.setPaintFlags(repoLink.getPaintFlags()
+                | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        repoLink.setPadding(0, dp(4), 0, dp(10));
+        repoLink.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://github.com/JacketDuck/BackingtrackJD"))));
+        aboutPanel.addView(repoLink);
+        aboutPanel.addView(label("Recursos", 17, ACCENT, true));
+        String[] feats = {
+            "Seed aleat\u00f3ria de 64 bits a cada gera\u00e7\u00e3o (com trava de seed)",
+            "Camadas e estilos independentes: melodia, acordes, baixo e bateria",
+            "Presets de estilo e varia\u00e7\u00f5es A\u2013D na mesma seed",
+            "Editor MIDI: mover, redimensionar, adicionar e apagar notas",
+            "Exporta\u00e7\u00e3o MIDI e MP3, completa e por camada (stems)",
+            "Grooves: Trap, Rock, Math rock, Bossa math, Funk, Drill e Lo-fi",
+            "Detec\u00e7\u00e3o de tom pelo microfone",
+            "FX: corda f\u00edsica Karplus-Strong criada do zero",
+            "HYPER: a corda do FX num amp de alto ganho estilo Marshall",
+        };
+        for (String f : feats) {
+            TextView tv = label("\u2022  " + f, 14, TEXT, false);
+            tv.setPadding(0, dp(3), 0, dp(3));
+            aboutPanel.addView(tv);
+        }
 
         setContentView(scroll);
         attachLiveListeners();
@@ -492,6 +584,7 @@ public class MainActivity extends Activity {
         currentTab = tab;
         genContainer.setVisibility(tab == 0 ? View.VISIBLE : View.GONE);
         editorContainer.setVisibility(tab == 1 ? View.VISIBLE : View.GONE);
+        aboutContainer.setVisibility(tab == 2 ? View.VISIBLE : View.GONE);
         if (tab == 1 && loop != null) midiEditor.setLoop(loop);
         refreshTabs();
     }
@@ -533,6 +626,166 @@ public class MainActivity extends Activity {
         int notes = 0;
         for (Generator.Track t : loop.tracks) notes += t.notes.size();
         statusLabel.setText("Loop gerado: " + notes + " notas, " + params.bpm + " BPM.");
+        if (detectStatusOverride != null) {
+            if (System.currentTimeMillis() < detectStatusUntilMs)
+                statusLabel.setText(detectStatusOverride);
+            else detectStatusOverride = null;
+        }
+    }
+
+    void shareExport() {
+        if (loop == null) return;
+        int layerPos = exportLayerSp.getSelectedItemPosition(); // 0=Completo, 1..4=camada
+        int layer = layerPos - 1; // -1 completo; 0 Melodia 1 Acordes 2 Baixo 3 Bateria
+        boolean mp3 = exportFormatSp.getSelectedItemPosition() == 1;
+        String[] layerFiles = {"melodia", "acordes", "baixo", "bateria"};
+        String name = "jd-backing" + (layer >= 0 ? "-" + layerFiles[layer] : "")
+                + (mp3 ? ".mp3" : ".mid");
+        if (mp3) shareFile(name, renderMp3(loop, layer), "audio/mpeg");
+        else shareFile(name, Generator.midiBytes(loop, layer), "audio/midi");
+    }
+
+    // ---- Detectar tom pelo microfone ----
+    void onDetectKeyClicked() {
+        if (detectingKey) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                    REQ_RECORD_AUDIO);
+            return;
+        }
+        startKeyDetection();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_RECORD_AUDIO) return;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startKeyDetection();
+        } else {
+            statusLabel.setText("Permiss\u00e3o de microfone negada; tom n\u00e3o alterado.");
+            Toast.makeText(this, "Sem permiss\u00e3o de microfone n\u00e3o d\u00e1 pra detectar o tom.",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void startKeyDetection() {
+        if (detectingKey) return;
+        detectingKey = true;
+        cancelDetect = false;
+        // Pausa o preview pra o microfone nao ouvir o proprio app; nao retoma
+        // sozinho depois (o usuario aperta Tocar de novo se quiser).
+        previewPausedForDetect = playing;
+        if (playing) stopAudio();
+        detectKeyButton.setEnabled(false);
+        detectKeyButton.setText("Ouvindo\u2026");
+        statusLabel.setText("Ouvindo o microfone por ~4s, toque/cante a base"
+                + (previewPausedForDetect ? " (preview pausado)." : "."));
+        new Thread(this::captureAndDetectKey).start();
+    }
+
+    void captureAndDetectKey() {
+        float[] samples = null;
+        int sampleRate = 44100;
+        String error = null;
+        AudioRecord recorder = null;
+        try {
+            for (int rate : new int[]{44100, 48000, 16000}) {
+                int minBuf = AudioRecord.getMinBufferSize(rate,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                if (minBuf <= 0) continue;
+                AudioRecord rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                        Math.max(minBuf, rate)); // ~0,5s de buffer
+                if (rec.getState() == AudioRecord.STATE_INITIALIZED) {
+                    recorder = rec; sampleRate = rate; break;
+                }
+                rec.release();
+            }
+            if (recorder == null) {
+                error = "N\u00e3o consegui abrir o microfone; tom n\u00e3o alterado.";
+            } else {
+                int total = sampleRate * 4; // ~4 segundos
+                short[] pcm = new short[total];
+                int read = 0;
+                recorder.startRecording();
+                while (read < total && !cancelDetect) {
+                    int n = recorder.read(pcm, read, total - read);
+                    if (n < 0) { error = "Erro lendo o microfone; tom n\u00e3o alterado."; break; }
+                    read += n;
+                }
+                try { recorder.stop(); } catch (Exception ignored) {}
+                if (error == null && !cancelDetect) {
+                    if (read < sampleRate) { // menos de 1s util
+                        error = "Captura curta demais; tom n\u00e3o alterado.";
+                    } else {
+                        samples = new float[read];
+                        for (int i = 0; i < read; i++) samples[i] = pcm[i] / 32768f;
+                    }
+                }
+            }
+        } catch (SecurityException e) {
+            error = "Permiss\u00e3o de microfone negada; tom n\u00e3o alterado.";
+        } catch (Exception e) {
+            error = "Falha na detec\u00e7\u00e3o de tom; tom n\u00e3o alterado.";
+        } finally {
+            if (recorder != null) recorder.release();
+        }
+        final float[] captured = samples;
+        final int rate = sampleRate;
+        final String failure = error;
+        final boolean cancelled = cancelDetect;
+        runOnUiThread(() -> finishKeyDetection(captured, rate, failure, cancelled));
+    }
+
+    void finishKeyDetection(float[] samples, int sampleRate, String error, boolean cancelled) {
+        detectingKey = false;
+        if (detectKeyButton != null) {
+            detectKeyButton.setEnabled(true);
+            detectKeyButton.setText("Detectar tom");
+        }
+        String pausedNote = previewPausedForDetect ? " Preview pausado." : "";
+        previewPausedForDetect = false;
+        if (cancelled) {
+            statusLabel.setText("Detec\u00e7\u00e3o de tom cancelada; tom n\u00e3o alterado." + pausedNote);
+            return;
+        }
+        if (error != null || samples == null) {
+            statusLabel.setText((error != null ? error
+                    : "N\u00e3o ouvi nada utiliz\u00e1vel; tom n\u00e3o alterado.") + pausedNote);
+            return;
+        }
+        KeyDetect.Result result;
+        try {
+            result = KeyDetect.estimate(samples, sampleRate);
+        } catch (Exception e) {
+            result = null;
+        }
+        if (result == null || !result.valid
+                || result.root < 0 || result.root > 11
+                || result.scaleIndex < 0 || result.scaleIndex > 6) {
+            statusLabel.setText("N\u00e3o consegui identificar o tom (sil\u00eancio ou som confuso?); "
+                    + "tom n\u00e3o alterado. Tente de novo mais perto do microfone." + pausedNote);
+            return;
+        }
+        String[] rootNames = {"D\u00f3", "D\u00f3#", "R\u00e9", "R\u00e9#", "Mi", "F\u00e1",
+                "F\u00e1#", "Sol", "Sol#", "L\u00e1", "L\u00e1#", "Si"};
+        String[] scaleNames = {"maior", "menor natural", "menor harm\u00f4nica", "d\u00f3rico",
+                "fr\u00edgio", "l\u00eddio", "mixol\u00eddio"};
+        int pct = (int) Math.round(Math.max(0.0, Math.min(1.0, result.confidence)) * 100);
+        String msg = "Tom detectado: " + rootNames[result.root] + " "
+                + scaleNames[result.scaleIndex] + " (confian\u00e7a " + pct + "%)";
+        if (result.confidence < 0.5) msg += " \u2014 confian\u00e7a baixa, confira de ouvido";
+        if (!pausedNote.isEmpty()) msg += ". Preview pausado.";
+        // Aplica nos combos e regenera pelo caminho live normal; o override
+        // mantem a mensagem mesmo se o listener do spinner disparar depois.
+        detectStatusOverride = msg;
+        detectStatusUntilMs = System.currentTimeMillis() + 2000;
+        rootSp.setSelection(result.root);
+        scaleSp.setSelection(result.scaleIndex);
+        regenerate();
+        statusLabel.setText(msg);
     }
 
     void shareFile(String name, byte[] data, String mime) {
@@ -577,6 +830,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         if (playing) stopAudio();
+        if (detectingKey) cancelDetect = true;
     }
 
     // Preview audivel de uma nota do editor, com FX/HYPER se ligados
