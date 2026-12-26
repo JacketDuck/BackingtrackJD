@@ -491,7 +491,7 @@ void BackgroundJDEditor::finishKeyDetect()
         "F\xc3\xa1#", "Sol", "Sol#", "L\xc3\xa1", "L\xc3\xa1#", "Si"};
     static const char* scales[7] = {
         "maior", "menor natural", "menor harm\xc3\xb4nica", "d\xc3\xb3rico",
-        "fr\xc3\xadgio", "l\xc3\xaddio", "mixol\xc3\xaddio"};
+        "fr\xc3\xadgio", "l\xc3\xad" "dio", "mixol\xc3\xad" "dio"};
     const int pct = (int)std::lround(juce::jlimit(0.0, 1.0, est.confidence) * 100.0);
     juce::String msg = juce::String::fromUTF8("Tom detectado: ")
         + juce::String::fromUTF8(roots[root]) + " "
